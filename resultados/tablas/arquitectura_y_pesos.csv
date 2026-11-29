@@ -1,0 +1,18 @@
+modelo,categoría,capas lineales,parámetros (M),curtosis media,máx|w|/σ medio
+OLMo-2-0425-1B,attention,64,268.44,2.965,18.71
+OLMo-2-0425-1B,dense_mlp,48,805.31,2.419,31.56
+OLMo-2-0425-1B,lm_head,1,205.52,9.345,30.77
+OLMo-2-1124-7B,attention,128,2147.48,4.098,22.98
+OLMo-2-1124-7B,dense_mlp,96,4328.52,1.911,34.34
+OLMo-2-1124-7B,lm_head,1,411.04,0.979,15.97
+OLMoE-1B-7B-0125,attention,64,268.44,4.637,17.74
+OLMoE-1B-7B-0125,expert,3072,6442.45,0.467,13.47
+OLMoE-1B-7B-0125,lm_head,1,103.02,1.732,27.32
+OLMoE-1B-7B-0125,router,16,2.1,34.407,24.76
+Qwen3-4B-Base,attention,144,943.72,1.568,16.0
+Qwen3-4B-Base,dense_mlp,108,2689.6,1.061,28.25
+Qwen3-4B-Base,lm_head,1,388.96,0.26,10.83
+Qwen3-30B-A3B-Base,attention,192,905.97,2.963,19.59
+Qwen3-30B-A3B-Base,expert,18432,28991.03,0.463,11.94
+Qwen3-30B-A3B-Base,lm_head,1,311.16,0.179,10.98
+Qwen3-30B-A3B-Base,router,48,12.58,73.556,32.28

@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.venv/
+.ipynb_checkpoints/
+logs/
+modelos_cuantizados/
+results/
+# pesos y salidas grandes: se comparten por enlace (ver README)
+*.safetensors
+resultados/eval/*/
+!resultados/eval/.gitkeep
+datos/procesados/*.jsonl.gz

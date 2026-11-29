@@ -1,0 +1,322 @@
+--- team/inc_rtn_gptq.py	2026-11-25 06:33:21.728471212 +0000
++++ patched/inc_rtn_gptq.py	2026-11-27 04:24:16.494943171 +0000
+@@ -12,8 +12,23 @@
+ Ejemplos:
+   python inc_rtn_gptq.py grid
+   python inc_rtn_gptq.py quantize --model allenai/OLMoE-1B-7B-0125 --method gptq --bits 4 --seed 0
++  python inc_rtn_gptq.py quantize --model Qwen/Qwen3-4B-Base --method gptq --bits 4 --calib c4-es --seed 0
+   python inc_rtn_gptq.py eval --quantized modelos_cuantizados/OLMoE-1B-7B-0125_gptq_w4g64_s0 --tasks arc_easy --limit 50
+   python inc_rtn_gptq.py eval --model allenai/OLMoE-1B-7B-0125 --tasks arc_easy          # referencia bf16
++  CUDA_VISIBLE_DEVICES=2,3 python inc_rtn_gptq.py eval --model Qwen/Qwen3-30B-A3B-Base \\
++      --tasks global_mmlu_full_en,global_mmlu_full_es --num-fewshot 5                    # 30B en 2 GPUs
++
++CAMBIOS respecto a la versión anterior (revisión del 25/11):
++  PARCHE 0   `import transformers` antes de INC: sin esto `quantize --method gptq` desde la
++             terminal falla con NameError (el diagnóstico no lo veía)
++  PARCHE 5   un experto sin tokens de calibración ya no queda en ceros (se cuantiza como RTN)
++  BLOCK_SIZE 16384: la cuadrícula de GPTQ es la de RTN en todas las capas (antes no en las densas)
++  --calib    pile | c4-en | c4-es  (componente de idioma; "pile" sigue siendo el default)
++  eval       device_map="auto" (el 30B no cabe en una A40), lote fijo (va en el nombre: _bs8),
++             log-softmax en fp32, guarda resultados por ítem (*_samples.jsonl.gz, para
++             comparar.py) y acepta --include-path para tareas propias
++  eval --rtn-bits B   RTN en memoria sobre el modelo base (idéntico bit a bit al RTN de INC
++             guardado y cargado; T7 de pruebas_extra.py): sin cuantizar antes ni subir nada
+ 
+ Desde Python (para métricas propias):
+   from inc_rtn_gptq import load_quantized
+@@ -50,6 +65,13 @@
+ import torch.nn as nn
+ from safetensors.torch import load_file, save_file
+ 
++# PARCHE 0. transformers DEBE importarse antes que neural_compressor: gptq.py/rtn.py de INC
++# hacen `if is_transformers_imported(): import transformers` al cargarse y después usan
++# `transformers.Conv1D`. Si transformers se importa más tarde (como hacía cmd_quantize),
++# `python inc_rtn_gptq.py quantize --method gptq` falla con NameError al empezar a cuantizar.
++# diagnostico_inc.py no lo veía porque importa transformers antes que este archivo.
++import transformers  # noqa: F401
++
+ import neural_compressor.torch.algorithms.weight_only.gptq as inc_gptq
+ from neural_compressor.torch.algorithms.weight_only.modules import INCWeightOnlyLinear
+ from neural_compressor.torch.quantization import GPTQConfig, RTNConfig, convert, prepare
+@@ -97,6 +119,29 @@
+ inc_gptq.get_path = lambda p: p if not p else _orig_get_path(p)
+ 
+ # ---------------------------------------------------------------------------
++# PARCHE 5 (gptq.py:fasterquant, `W[:, dead] = 0`). Si una columna de la Hessiana es
++# 0, INC pone en cero esa columna del peso. Caso extremo en un MoE: un experto que no
++# recibe ningún token de calibración tiene H = 0 y queda TODO en ceros (comprobado en
++# CPU con un router forzado). Aquí esas columnas reciben 1·media(diag) en la diagonal:
++# no se ponen en cero y se cuantizan como RTN (sin compensación). Si no hay columnas
++# muertas no cambia nada. Las capas afectadas quedan en meta.json.
++# ---------------------------------------------------------------------------
++_orig_fasterquant = inc_gptq.GPTQ.fasterquant
++COLUMNAS_MUERTAS = []  # (id del módulo, columnas muertas, columnas totales)
++
++
++def _fasterquant_sin_ceros(self, W, *args, **kwargs):
++    d = torch.diag(self.H)
++    dead = d == 0
++    if dead.any():
++        COLUMNAS_MUERTAS.append((id(self.layer), int(dead.sum()), int(dead.numel())))
++        self.H[dead, dead] = d[~dead].mean() if (~dead).any() else 1.0
++    return _orig_fasterquant(self, W, *args, **kwargs)
++
++
++inc_gptq.GPTQ.fasterquant = _fasterquant_sin_ceros
++
++# ---------------------------------------------------------------------------
+ # Configuración de la grilla
+ # ---------------------------------------------------------------------------
+ MODELS = [
+@@ -109,6 +154,17 @@
+ ROUTER = r".*mlp\.gate$"              # router de OLMoE y Qwen3-MoE; NO coincide con gate_proj
+ GROUP = {8: 128, 4: 64, 3: 64, 2: 32}  # tamaño de grupo por número de bits
+ GPTQ_SEEDS = {8: [0], 4: [0, 1, 2], 3: [0], 2: [0]}
++BLOCK_SIZE = 16384                     # >= mayor in_features de la grilla (11008, OLMo-2-7B)
++
++# Calibración. "pile" es la del documento. Para el componente de idioma: c4-en y c4-es
++# vienen del mismo corpus (C4 / mC4, misma limpieza), así solo cambia el idioma.
++CALIB_SETS = {
++    "pile": dict(path="mit-han-lab/pile-val-backup", split="validation"),
++    "c4-en": dict(path="allenai/c4", split="train",
++                  data_files={"train": "en/c4-train.00000-of-01024.json.gz"}),
++    "c4-es": dict(path="allenai/c4", split="train",
++                  data_files={"train": "multilingual/c4-es.tfrecord-00000-of-02048.json.gz"}),
++}
+ 
+ COMMON = dict(
+     dtype="int",
+@@ -131,7 +187,13 @@
+             act_order=False, hybrid_order=False, static_groups=False,  # mismo orden de columnas que RTN
+             true_sequential=False,
+             percdamp=0.01,
+-            block_size=2048,  # tamaño de bloque de actualización perezosa: no cambia el resultado
++            # SÍ cambia el resultado: INC calcula la escala/zp de cada grupo sobre W, que
++            # solo se actualiza al terminar cada bloque. Con un solo bloque por capa
++            # (block_size >= in_features) la cuadrícula es exactamente la de RTN en TODAS
++            # las capas. Con 2048, las capas con in_features > 2048 (todas las densas,
++            # o_proj de Qwen3-30B) tenían otra cuadrícula y las de expertos no.
++            # (static_groups=True sería lo natural, pero en INC 3.10 falla sin act_order.)
++            block_size=BLOCK_SIZE,
+             **COMMON,
+         )
+         cfg.set_local(ROUTER, GPTQConfig(dtype="fp32"))
+@@ -140,17 +202,19 @@
+     return cfg
+ 
+ 
+-def run_tag(model_id: str, method: str, bits: int, seed: int) -> str:
++def run_tag(model_id: str, method: str, bits: int, seed: int, calib: str = "pile") -> str:
+     tag = f"{model_id.split('/')[-1]}_{method}_w{bits}g{GROUP[bits]}"
+-    return tag + (f"_s{seed}" if method == "gptq" else "")
++    if method != "gptq":
++        return tag
++    return tag + ("" if calib == "pile" else f"_{calib.replace('-', '')}") + f"_s{seed}"
+ 
+ 
+ # ---------------------------------------------------------------------------
+ # Calibración: textos de Pile-val concatenados y cortados en trozos de seqlen.
+ # ---------------------------------------------------------------------------
+-def calib_batches(tok, n=128, seqlen=2048, seed=0, dataset="mit-han-lab/pile-val-backup"):
++def calib_batches(tok, n=128, seqlen=2048, seed=0, calib="pile"):
+     from datasets import load_dataset
+-    ds = load_dataset(dataset, split="validation")
++    ds = load_dataset(**CALIB_SETS[calib])
+     idx = list(range(len(ds)))
+     random.Random(seed).shuffle(idx)
+     buf, out = [], []
+@@ -315,16 +379,57 @@
+     return meta
+ 
+ 
+-def load_quantized(path: str, device="cuda", dtype=torch.bfloat16):
++@torch.no_grad()
++def rtn_en_memoria_(model, bits: int):
++    """RTN directamente sobre el modelo bf16 ya cargado (en la GPU), sin pasar por disco.
++    Mismos enteros q que el RTN de INC (min-max asimétrico por grupos, router y lm_head
++    excluidos) y la misma descuantización que load_quantized (escalas redondeadas a fp16),
++    así que el resultado es idéntico bit a bit a `quantize --method rtn` + cargar
++    (comprobado en pruebas_extra.py, T7). Devuelve (capas cuantizadas, de expertos)."""
++    g, maxq = GROUP[bits], 2 ** bits - 1
++    n = n_exp = 0
++    for name, m in model.named_modules():
++        if not isinstance(m, nn.Linear) or re.search(r"(^|\.)lm_head$", name) or re.match(ROUTER, name):
++            continue
++        W = m.weight.float()
++        x = W.reshape(-1, g)
++        xmin = x.amin(1, keepdim=True).clamp(max=0)
++        xmax = x.amax(1, keepdim=True).clamp(min=0)
++        vacio = (xmin == 0) & (xmax == 0)
++        xmin = torch.where(vacio, torch.full_like(xmin, -1.0), xmin)
++        xmax = torch.where(vacio, torch.full_like(xmax, 1.0), xmax)
++        s = (xmax - xmin) / maxq
++        zp = torch.round(-xmin / s)
++        q = torch.clamp(torch.round(x / s) + zp, 0, maxq)
++        m.weight.data = ((q - zp) * s.half().float()).reshape(W.shape).to(m.weight.dtype)
++        n += 1
++        n_exp += ".experts." in name
++    return n, n_exp
++
++
++def eval_basename(tasks, num_fewshot, batch_size, limit):
++    """Nombre (sin extensión) de los archivos que escribe `eval`; lo usa también cola_eval.py."""
++    return ("eval_" + tasks.replace(",", "+")[:80] + f"_k{num_fewshot}_bs{batch_size}"
++            + (f"_limit{limit}" if limit else ""))
++
++
++def _device_map(device):
++    # "auto" reparte el modelo entre las GPUs visibles: Qwen3-30B en bf16 (61 GB) no cabe
++    # en una A40 (46 GB). Con CUDA_VISIBLE_DEVICES=2,3 se usan esas dos.
++    return "auto" if device == "auto" else {"": device}
++
++
++def load_quantized(path: str, device="auto", dtype=torch.bfloat16):
+     """Carga el modelo base de HF (mismo commit) y le aplica los pesos cuantizados."""
+     from transformers import AutoModelForCausalLM, AutoTokenizer
+     with open(os.path.join(path, "meta.json")) as f:
+         meta = json.load(f)
+     rev = meta.get("revision")
+     tok = AutoTokenizer.from_pretrained(meta["model"], revision=rev)
+-    model = AutoModelForCausalLM.from_pretrained(meta["model"], revision=rev, torch_dtype=dtype)
+-    apply_quantized_(model, path, dtype=dtype)
+-    return model.to(device).eval(), tok, meta
++    model = AutoModelForCausalLM.from_pretrained(meta["model"], revision=rev, torch_dtype=dtype,
++                                                 device_map=_device_map(device))
++    apply_quantized_(model, path, dtype=dtype)   # escribe cada peso en el dispositivo de su capa
++    return model.eval(), tok, meta
+ 
+ 
+ # ---------------------------------------------------------------------------
+@@ -341,6 +446,15 @@
+                 print(f"python inc_rtn_gptq.py quantize --model {model_id} --method gptq --bits {bits} --seed {seed}")
+                 n += 1
+     print(f"# {n} cuantizaciones + {len(MODELS)} referencias bf16 = {n + len(MODELS)} corridas")
++    print("# Brazo de idioma (opcional, solo Qwen3: multilingüe). Calibración en/es del mismo corpus:")
++    m = 0
++    for model_id in [x for x in MODELS if x.startswith("Qwen/")]:
++        for calib in ["c4-en", "c4-es"]:
++            for seed in GPTQ_SEEDS[4]:
++                print(f"python inc_rtn_gptq.py quantize --model {model_id} --method gptq --bits 4 "
++                      f"--calib {calib} --seed {seed}")
++                m += 1
++    print(f"# {m} cuantizaciones GPTQ adicionales")
+ 
+ 
+ def cmd_quantize(args):
+@@ -349,7 +463,10 @@
+     model = AutoModelForCausalLM.from_pretrained(args.model, revision=args.revision,
+                                                  torch_dtype=torch.float32)  # en CPU, fp32
+     model.eval()
+-    tag = run_tag(args.model, args.method, args.bits, args.seed)
++    tag = run_tag(args.model, args.method, args.bits, args.seed, args.calib)
++    if args.method == "gptq":
++        max_in = max(m.in_features for m in model.modules() if isinstance(m, nn.Linear))
++        assert max_in <= BLOCK_SIZE, f"in_features={max_in} > BLOCK_SIZE={BLOCK_SIZE}: la cuadrícula no sería la de RTN"
+     meta = {"model": args.model,
+             "revision": args.revision or getattr(model.config, "_commit_hash", None),
+             "method": args.method, "bits": args.bits, "group_size": GROUP[args.bits],
+@@ -360,16 +477,23 @@
+     if args.method == "rtn":
+         model = convert(prepare(model, cfg))
+     else:
+-        meta.update({"seed": args.seed, "calib_dataset": "mit-han-lab/pile-val-backup",
+-                     "nsamples": args.nsamples, "seqlen": args.seqlen, "percdamp": 0.01})
+-        batches = calib_batches(tok, args.nsamples, args.seqlen, args.seed)
++        meta.update({"seed": args.seed, "calib": args.calib, "calib_dataset": CALIB_SETS[args.calib],
++                     "nsamples": args.nsamples, "seqlen": args.seqlen, "percdamp": 0.01,
++                     "block_size": BLOCK_SIZE})
++        batches = calib_batches(tok, args.nsamples, args.seqlen, args.seed, args.calib)
+         counts, hooks = add_expert_counters(model)
+         model = prepare(model, cfg)
++        names = {id(m): n for n, m in model.named_modules()}
++        COLUMNAS_MUERTAS.clear()
+         for b in batches:          # INC captura las entradas del primer bloque
+             model(b.to(args.device))
+         model = convert(model)
+         for h in hooks:
+             h.remove()
++        meta["dead_column_layers"] = [{"layer": names.get(i, "?"), "dead": d, "of": t}
++                                      for i, d, t in COLUMNAS_MUERTAS]
++        if COLUMNAS_MUERTAS:
++            print(f"capas con columnas muertas (cuantizadas como RTN, no en ceros): {len(COLUMNAS_MUERTAS)}")
+         if counts:  # MoE: cada bloque se ejecuta 2 veces en GPTQ (recolección + propagación)
+             meta["expert_tokens"] = {k: v // 2 for k, v in counts.items()}
+             meta["expert_tokens_min"] = min(counts.values()) // 2
+@@ -397,16 +521,45 @@
+         from transformers import AutoModelForCausalLM, AutoTokenizer
+         tok = AutoTokenizer.from_pretrained(args.model, revision=args.revision)
+         model = AutoModelForCausalLM.from_pretrained(args.model, revision=args.revision,
+-                                                     torch_dtype=torch.bfloat16).to(args.device).eval()
+-        out_dir = os.path.join(args.out, args.model.split("/")[-1] + "_bf16")
+-        os.makedirs(out_dir, exist_ok=True)
+-    lm = HFLM(pretrained=model, tokenizer=tok, batch_size=args.batch_size)
++                                                     torch_dtype=torch.bfloat16,
++                                                     device_map=_device_map(args.device)).eval()
++        if getattr(args, "rtn_bits", None):      # RTN en memoria: nada que cuantizar antes ni que subir
++            n, n_exp = rtn_en_memoria_(model, args.rtn_bits)
++            out_dir = os.path.join(args.out, run_tag(args.model, "rtn", args.rtn_bits, 0))
++            print(f"RTN w{args.rtn_bits}g{GROUP[args.rtn_bits]} en memoria: {n} capas cuantizadas, {n_exp} de expertos")
++            os.makedirs(out_dir, exist_ok=True)
++            meta_path = os.path.join(out_dir, "meta.json")
++            if not os.path.exists(meta_path):
++                with open(meta_path, "w") as f:
++                    json.dump({"model": args.model, "revision": args.revision or getattr(model.config, "_commit_hash", None),
++                               "method": "rtn", "bits": args.rtn_bits, "group_size": GROUP[args.rtn_bits],
++                               "en_memoria": True, "n_quant_layers": n, "n_expert_layers": n_exp}, f, indent=2)
++        else:
++            out_dir = os.path.join(args.out, args.model.split("/")[-1] + "_bf16")
++            os.makedirs(out_dir, exist_ok=True)
++    # Tamaño de lote FIJO: con "auto" el lote puede cambiar entre modelos y con él la
++    # numérica de bf16, lo que produce "flips" que no vienen de la cuantización.
++    # softmax_dtype=float32: el log-softmax en bf16 redondea los log-likelihoods a pasos de
++    # ~0.06 y produce empates entre opciones (y flips/KL ficticios).
++    lm = HFLM(pretrained=model, tokenizer=tok, batch_size=args.batch_size, softmax_dtype="float32")
++    task_manager = None
++    if args.include_path:      # tareas propias en YAML (además de las de lm-eval)
++        from lm_eval.tasks import TaskManager
++        task_manager = TaskManager(include_path=args.include_path)
+     res = simple_evaluate(model=lm, tasks=args.tasks.split(","), limit=args.limit,
+-                          num_fewshot=args.num_fewshot)
+-    name = "eval_" + args.tasks.replace(",", "+")[:80] + (f"_limit{args.limit}" if args.limit else "") + ".json"
+-    with open(os.path.join(out_dir, name), "w") as f:
++                          num_fewshot=args.num_fewshot, log_samples=True, task_manager=task_manager)
++    name = eval_basename(args.tasks, args.num_fewshot, args.batch_size, args.limit)
++    with open(os.path.join(out_dir, name + ".json"), "w") as f:
+         json.dump({"tasks": args.tasks, "limit": args.limit, "num_fewshot": args.num_fewshot,
+-                   "results": res["results"]}, f, indent=2, default=str)
++                   "batch_size": args.batch_size, "results": res["results"],
++                   "configs": res.get("configs")}, f, indent=2, default=str)
++    # Por ítem (necesario para flips, KL entre opciones, McNemar y bootstrap):
++    # una línea por pregunta con el log-likelihood de cada opción ("resps").
++    import gzip
++    with gzip.open(os.path.join(out_dir, name + "_samples.jsonl.gz"), "wt") as f:
++        for task, samples in res["samples"].items():
++            for s in samples:
++                f.write(json.dumps({"task": task, **s}, default=str) + "\n")
+     print(json.dumps(res["results"], indent=2, default=str))
+ 
+ 
+@@ -422,6 +575,7 @@
+     q.add_argument("--method", choices=["rtn", "gptq"], required=True)
+     q.add_argument("--bits", type=int, choices=[8, 4, 3, 2], required=True)
+     q.add_argument("--seed", type=int, default=0)   # semilla de la muestra de calibración (GPTQ)
++    q.add_argument("--calib", choices=list(CALIB_SETS), default="pile")
+     q.add_argument("--nsamples", type=int, default=128)
+     q.add_argument("--seqlen", type=int, default=2048)
+     q.add_argument("--device", default="cuda")
+@@ -432,11 +586,13 @@
+     g.add_argument("--quantized", help="carpeta guardada por `quantize`")
+     g.add_argument("--model", help="id de HF para evaluar la referencia bf16")
+     e.add_argument("--revision", default=None)
++    e.add_argument("--rtn-bits", type=int, choices=[8, 4, 3, 2], default=None)  # con --model: RTN en memoria
+     e.add_argument("--tasks", required=True)        # métricas por definir: se pasan explícitas
+     e.add_argument("--limit", type=float, default=None)
+     e.add_argument("--num-fewshot", type=int, default=None)
+-    e.add_argument("--batch-size", default="auto")
+-    e.add_argument("--device", default="cuda")
++    e.add_argument("--batch-size", type=int, default=8)   # fijo, ver cmd_eval
++    e.add_argument("--device", default="auto")            # "auto" = todas las GPUs visibles
++    e.add_argument("--include-path", default=None)        # carpeta con tareas propias (YAML)
+     e.add_argument("--out", default="modelos_cuantizados")
+ 
+     args = ap.parse_args()

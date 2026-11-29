@@ -1,0 +1,28 @@
+# Python 3.12. Versiones con las que se corrió el proyecto (servidores) y se probaron los
+# notebooks y las pruebas (CPU).
+#
+# torch: en los servidores con GPU instalar primero la rueda de CUDA 12.6:
+#   uv pip install "torch==2.14.*" --index-url https://download.pytorch.org/whl/cu126
+# (en un Mac o en CPU basta `pip install -r requirements.txt`).
+torch==2.14.1
+# transformers DEBE ser < 5: en v5 los expertos MoE son tensores 3-D fusionados que INC y el
+# código basado en nn.Linear se saltan sin avisar (quantize_rtn.py aborta si los encuentra).
+transformers==4.57.6
+accelerate==1.16.0
+datasets==5.0.1
+huggingface-hub==0.36.2
+tokenizers==0.22.2
+safetensors==0.8.0
+zstandard==0.25.0            # Pile-val viene en .zst
+neural-compressor-pt==3.10   # Intel Neural Compressor: RTN y GPTQ
+lm-eval[hf]==0.4.13          # lm-evaluation-harness
+evaluate==0.4.6
+numpy==2.5.5
+pandas==3.1.1
+scipy==1.18.1
+matplotlib==3.11.2
+# notebooks
+jupyter==1.1.1
+nbconvert==7.17.2
+nbformat==5.11.1
+ipykernel==7.4.0

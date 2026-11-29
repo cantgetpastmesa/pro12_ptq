@@ -1,0 +1,447 @@
+"""
+Grilla RTN vs GPTQ con Intel Neural Compressor (INC 3.x) sobre modelos de Hugging Face.
+
+Separa CUANTIZAR de EVALUAR: cada modelo cuantizado se guarda en disco y después se
+puede evaluar con cualquier métrica (lm-eval, KL, enrutamiento, ...).
+
+Subcomandos:
+  grid       imprime los comandos de toda la grilla (5 modelos x 10 cuantizaciones)
+  quantize   cuantiza un modelo y lo guarda en  <out>/<tag>/
+  eval       (opcional) evalúa con lm-eval un modelo guardado o la referencia bf16
+
+Ejemplos:
+  python inc_rtn_gptq.py grid
+  python inc_rtn_gptq.py quantize --model allenai/OLMoE-1B-7B-0125 --method gptq --bits 4 --seed 0
+  python inc_rtn_gptq.py eval --quantized modelos_cuantizados/OLMoE-1B-7B-0125_gptq_w4g64_s0 --tasks arc_easy --limit 50
+  python inc_rtn_gptq.py eval --model allenai/OLMoE-1B-7B-0125 --tasks arc_easy          # referencia bf16
+
+Desde Python (para métricas propias):
+  from inc_rtn_gptq import load_quantized
+  model, tok, meta = load_quantized("modelos_cuantizados/<tag>", device="cuda")
+
+FORMATO GUARDADO  (<out>/<tag>/)
+  quant.safetensors   por cada capa cuantizada <nombre>:
+                        <nombre>.qcodes  enteros q en [0, 2^b-1] empaquetados a b bits (uint8)
+                        <nombre>.scales  escalas fp16, forma [out, in/g]
+                        <nombre>.zp      zero-points uint8, forma [out, in/g]
+  meta.json           modelo base + commit, método, bits, grupo, semilla, calibración,
+                      versiones, diagnóstico de expertos y forma de cada capa
+  Descuantización:    W[i, j] = (q[i, j] - zp[i, j // g]) * s[i, j // g]
+  Lo que NO se cuantiza (router, lm_head, embeddings, normas) no se guarda: se toma del
+  modelo base de Hugging Face, fijado al mismo commit.
+
+Requisitos:
+  - transformers 4.x (< 5). En v5 los expertos MoE son tensores 3D fusionados y INC (que
+    solo busca nn.Linear) no los cuantiza, sin avisar. Cargar también requiere 4.x.
+  - neural-compressor-pt, accelerate, datasets, safetensors; lm-eval solo para `eval`.
+
+IMPORTANTE: se cuantiza en float32 (INC no empaqueta bf16 en CPU y re-cuantiza desde el
+peso guardado). RAM de CPU aprox.: 1B ~6 GB, 4B ~16 GB, 7B ~28 GB, 30B-A3B ~125 GB.
+"""
+import argparse
+import json
+import os
+import random
+import re
+from importlib.metadata import PackageNotFoundError, version
+
+import numpy as np
+import torch
+import torch.nn as nn
+from safetensors.torch import load_file, save_file
+
+import neural_compressor.torch.algorithms.weight_only.gptq as inc_gptq
+from neural_compressor.torch.algorithms.weight_only.modules import INCWeightOnlyLinear
+from neural_compressor.torch.quantization import GPTQConfig, RTNConfig, convert, prepare
+
+# ---------------------------------------------------------------------------
+# PARCHE 1 (gptq.py:377). `len(regex.findall(...)) is not None` siempre es True,
+# así que una capa sin config (p. ej. el router marcado fp32) recibe la config de
+# la PRIMERA capa y se cuantiza igual. Con esto, sin config => no se cuantiza.
+# ---------------------------------------------------------------------------
+inc_gptq.RAWGPTQuantizer.get_layer_config = lambda self, name: self.weight_config.get(name)
+
+
+# ---------------------------------------------------------------------------
+# PARCHE 3 (gptq.py:112-117). trace_gptq_target_blocks NO se detiene en la primera
+# nn.ModuleList: se queda con la ÚLTIMA. En un MoE de transformers 4.x los expertos
+# también son una ModuleList, así que GPTQ tomaría como "bloques" los expertos de la
+# última capa y no cuantizaría el resto del modelo. Aquí se usa la primera
+# (model.layers) y se conserva la lógica original para embeddings / post.
+# ---------------------------------------------------------------------------
+def _trace_first_modulelist(module, module_types=[torch.nn.ModuleList, torch.nn.Sequential]):
+    blocks = {"embeddings": {}, "transformers_pre": {}, "transformers_name": "",
+              "transformers": [], "transformers_post": {}}
+    found = False
+    for n, m in module.named_modules():
+        if not found and type(m) in module_types:
+            blocks["transformers_name"], blocks["transformers"] = n, m
+            found = True
+        elif (inc_gptq.is_leaf(m) and not found) or "Embedding" in type(m).__name__:
+            blocks["embeddings"][n] = m
+        elif found and n.find(blocks["transformers_name"]) == -1:
+            blocks["transformers_post"]["name"] = n
+            blocks["transformers_post"]["layer"] = m
+    return blocks
+
+
+inc_gptq.trace_gptq_target_blocks = _trace_first_modulelist
+
+# ---------------------------------------------------------------------------
+# PARCHE 4 (gptq.py:277). RAWGPTQuantizer llama SIEMPRE a get_path(model_path),
+# aunque no se use el modo layer-wise. Con model_path="" (el default) intenta
+# descargar el repo "" de Hugging Face y falla. Sin layer-wise la ruta no se usa,
+# así que una ruta vacía se deja pasar tal cual.
+# ---------------------------------------------------------------------------
+_orig_get_path = inc_gptq.get_path
+inc_gptq.get_path = lambda p: p if not p else _orig_get_path(p)
+
+# ---------------------------------------------------------------------------
+# Configuración de la grilla
+# ---------------------------------------------------------------------------
+MODELS = [
+    "allenai/OLMoE-1B-7B-0125",
+    "allenai/OLMo-2-0425-1B",
+    "allenai/OLMo-2-1124-7B",
+    "Qwen/Qwen3-30B-A3B-Base",
+    "Qwen/Qwen3-4B-Base",
+]
+ROUTER = r".*mlp\.gate$"              # router de OLMoE y Qwen3-MoE; NO coincide con gate_proj
+GROUP = {8: 128, 4: 64, 3: 64, 2: 32}  # tamaño de grupo por número de bits
+GPTQ_SEEDS = {8: [0], 4: [0, 1, 2], 3: [0], 2: [0]}
+
+COMMON = dict(
+    dtype="int",
+    use_sym=False,           # asimétrico (zero-point). OJO: el default de INC es True
+    use_mse_search=False,    # sin búsqueda de clipping: escala = (max-min)/maxq
+    use_double_quant=False,  # escalas sin cuantizar
+    quant_lm_head=False,     # lm_head en bf16
+    use_layer_wise=False,    # en INC 3.10 el default de RTNConfig es True
+)
+
+
+def make_config(method: str, bits: int):
+    g = GROUP[bits]
+    if method == "rtn":
+        cfg = RTNConfig(bits=bits, group_size=g, group_dim=1, use_full_range=False, **COMMON)
+        cfg.set_local(ROUTER, RTNConfig(dtype="fp32"))
+    elif method == "gptq":
+        cfg = GPTQConfig(
+            bits=bits, group_size=g,
+            act_order=False, hybrid_order=False, static_groups=False,  # mismo orden de columnas que RTN
+            true_sequential=False,
+            percdamp=0.01,
+            block_size=2048,  # tamaño de bloque de actualización perezosa: no cambia el resultado
+            **COMMON,
+        )
+        cfg.set_local(ROUTER, GPTQConfig(dtype="fp32"))
+    else:
+        raise ValueError(method)
+    return cfg
+
+
+def run_tag(model_id: str, method: str, bits: int, seed: int) -> str:
+    tag = f"{model_id.split('/')[-1]}_{method}_w{bits}g{GROUP[bits]}"
+    return tag + (f"_s{seed}" if method == "gptq" else "")
+
+
+# ---------------------------------------------------------------------------
+# Calibración: textos de Pile-val concatenados y cortados en trozos de seqlen.
+# ---------------------------------------------------------------------------
+def calib_batches(tok, n=128, seqlen=2048, seed=0, dataset="mit-han-lab/pile-val-backup"):
+    from datasets import load_dataset
+    ds = load_dataset(dataset, split="validation")
+    idx = list(range(len(ds)))
+    random.Random(seed).shuffle(idx)
+    buf, out = [], []
+    for i in idx:
+        buf += tok(ds[i]["text"]).input_ids + [tok.eos_token_id]
+        while len(buf) >= seqlen and len(out) < n:
+            out.append(torch.tensor(buf[:seqlen]).unsqueeze(0))
+            buf = buf[seqlen:]
+        if len(out) == n:
+            return out
+    raise RuntimeError("dataset insuficiente")
+
+
+def add_expert_counters(model):
+    """Cuenta los tokens que recibe cada experto durante la cuantización GPTQ."""
+    counts, hooks = {}, []
+    for name, m in model.named_modules():
+        if re.search(r"\.mlp\.experts\.\d+$", name):
+            counts[name] = 0
+
+            def hook(mod, inp, out, name=name):
+                counts[name] += inp[0].reshape(-1, inp[0].shape[-1]).shape[0]
+
+            hooks.append(m.register_forward_hook(hook))
+    return counts, hooks
+
+
+# ---------------------------------------------------------------------------
+# PARCHE 2 (modules.py:recover). INC recupera el peso con (q - zp).to(torch.int8),
+# que DESBORDA a 8 bits asimétrico (q - zp puede llegar a 255), y además
+# lo deja en fp16. Aquí se trabaja con los enteros en int32.
+# ---------------------------------------------------------------------------
+@torch.no_grad()
+def int_codes(m: INCWeightOnlyLinear):
+    """(q, scales, zp) de una capa INC: q [out, in] en [0, 2^b-1], scales/zp [out, in/g]."""
+    p = m.unpack()
+    q = p["int_weight"].to(torch.int32)
+    zp = p["zp"].to(torch.int32) if p["zp"] is not None else None
+    return q, p["scales"].float(), zp
+
+
+def dequant(q, scales, zp, group_size):
+    """W = (q - zp) * s por grupos a lo largo de la entrada, en fp32."""
+    g_idx = torch.arange(q.shape[1], device=q.device) // group_size
+    q = q.to(torch.int32)
+    if zp is not None:
+        q = q - zp.to(torch.int32)[:, g_idx]
+    return q.float() * scales.float()[:, g_idx]
+
+
+@torch.no_grad()
+def dequant_weight(m: INCWeightOnlyLinear) -> torch.Tensor:
+    q, s, zp = int_codes(m)
+    return dequant(q, s, zp, m.group_size)
+
+
+def _set_module(model, name, new):
+    parent, _, child = name.rpartition(".")
+    setattr(model.get_submodule(parent) if parent else model, child, new)
+
+
+@torch.no_grad()
+def inc_to_bf16_(model):
+    """Reemplaza las capas INC por nn.Linear en bf16 con el peso descuantizado."""
+    n = 0
+    for name, m in list(model.named_modules()):
+        if not isinstance(m, INCWeightOnlyLinear):
+            continue
+        W = dequant_weight(m).to(torch.bfloat16)
+        lin = nn.Linear(m.in_features, m.out_features, bias=m.bias is not None,
+                        device=W.device, dtype=torch.bfloat16)
+        lin.weight.copy_(W)
+        if m.bias is not None:
+            lin.bias.copy_(m.bias.to(torch.bfloat16))
+        _set_module(model, name, lin)
+        n += 1
+    return n
+
+
+def check_modules(model):
+    """Router intacto y expertos cuantizados."""
+    routers = [n for n, m in model.named_modules() if re.match(ROUTER, n)]
+    bad = [n for n in routers if isinstance(model.get_submodule(n), INCWeightOnlyLinear)]
+    n_q = sum(isinstance(m, INCWeightOnlyLinear) for m in model.modules())
+    n_exp_q = sum(isinstance(m, INCWeightOnlyLinear) for n, m in model.named_modules() if ".experts." in n)
+    print(f"capas cuantizadas: {n_q} | de expertos: {n_exp_q} | routers: {len(routers)} (cuantizados por error: {len(bad)})")
+    assert not bad, "el router se cuantizó"
+    return n_q, n_exp_q
+
+
+# ---------------------------------------------------------------------------
+# Guardar / cargar modelos cuantizados
+# ---------------------------------------------------------------------------
+def pack_codes(q: torch.Tensor, bits: int) -> torch.Tensor:
+    """Empaqueta enteros en [0, 2^bits-1] usando exactamente `bits` bits por valor."""
+    a = q.reshape(-1).to(torch.uint8).cpu().numpy()
+    if bits == 8:
+        return torch.from_numpy(a.copy())
+    b = np.unpackbits(a[:, None], axis=1)[:, 8 - bits:]   # (n, bits), MSB primero
+    return torch.from_numpy(np.packbits(b.reshape(-1)))
+
+
+def unpack_codes(packed: torch.Tensor, bits: int, n: int) -> torch.Tensor:
+    a = packed.cpu().numpy()
+    if bits == 8:
+        return torch.from_numpy(a[:n].copy())
+    b = np.unpackbits(a)[: n * bits].reshape(n, bits)
+    full = np.zeros((n, 8), dtype=np.uint8)
+    full[:, 8 - bits:] = b
+    return torch.from_numpy(np.packbits(full, axis=1).reshape(n))
+
+
+def _pkg_version(name):
+    try:
+        return version(name)
+    except PackageNotFoundError:
+        return None
+
+
+@torch.no_grad()
+def save_quantized(model, path: str, meta: dict):
+    """Guarda las capas INC del modelo (antes de inc_to_bf16_) en formato compacto."""
+    os.makedirs(path, exist_ok=True)
+    tensors, layers = {}, {}
+    for name, m in model.named_modules():
+        if not isinstance(m, INCWeightOnlyLinear):
+            continue
+        q, s, zp = int_codes(m)
+        bits = m.bits
+        assert int(q.min()) >= 0 and int(q.max()) < 2 ** bits, f"códigos fuera de rango en {name}"
+        tensors[f"{name}.qcodes"] = pack_codes(q, bits)
+        tensors[f"{name}.scales"] = s.to(torch.float16).contiguous()
+        if zp is not None:
+            tensors[f"{name}.zp"] = zp.to(torch.uint8).contiguous()
+        layers[name] = {"out": m.out_features, "in": m.in_features,
+                        "bits": bits, "group_size": m.group_size, "zp": zp is not None}
+    save_file(tensors, os.path.join(path, "quant.safetensors"))
+    meta = dict(meta)
+    meta["layers"] = layers
+    meta["dequant"] = "W[i,j] = (q[i,j] - zp[i, j//g]) * s[i, j//g]"
+    meta["versions"] = {p: _pkg_version(p) for p in
+                        ["torch", "transformers", "neural-compressor-pt", "lm-eval"]}
+    with open(os.path.join(path, "meta.json"), "w") as f:
+        json.dump(meta, f, indent=2, default=str)
+    print(f"guardado en {path}: {len(layers)} capas cuantizadas")
+
+
+@torch.no_grad()
+def apply_quantized_(model, path: str, dtype=torch.bfloat16):
+    """Escribe en un modelo base (mismo modelo, mismo commit) los pesos descuantizados."""
+    with open(os.path.join(path, "meta.json")) as f:
+        meta = json.load(f)
+    t = load_file(os.path.join(path, "quant.safetensors"))
+    for name, L in meta["layers"].items():
+        n = L["out"] * L["in"]
+        q = unpack_codes(t[f"{name}.qcodes"], L["bits"], n).reshape(L["out"], L["in"])
+        zp = t.get(f"{name}.zp")
+        W = dequant(q, t[f"{name}.scales"], zp, L["group_size"])
+        mod = model.get_submodule(name)
+        assert tuple(mod.weight.shape) == (L["out"], L["in"]), f"forma distinta en {name}"
+        mod.weight.data = W.to(device=mod.weight.device, dtype=dtype)
+    return meta
+
+
+def load_quantized(path: str, device="cuda", dtype=torch.bfloat16):
+    """Carga el modelo base de HF (mismo commit) y le aplica los pesos cuantizados."""
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+    with open(os.path.join(path, "meta.json")) as f:
+        meta = json.load(f)
+    rev = meta.get("revision")
+    tok = AutoTokenizer.from_pretrained(meta["model"], revision=rev)
+    model = AutoModelForCausalLM.from_pretrained(meta["model"], revision=rev, torch_dtype=dtype)
+    apply_quantized_(model, path, dtype=dtype)
+    return model.to(device).eval(), tok, meta
+
+
+# ---------------------------------------------------------------------------
+# Subcomandos
+# ---------------------------------------------------------------------------
+def cmd_grid(args):
+    n = 0
+    for model_id in MODELS:
+        for bits in [8, 4, 3, 2]:
+            print(f"python inc_rtn_gptq.py quantize --model {model_id} --method rtn --bits {bits}")
+            n += 1
+        for bits in [8, 4, 3, 2]:
+            for seed in GPTQ_SEEDS[bits]:
+                print(f"python inc_rtn_gptq.py quantize --model {model_id} --method gptq --bits {bits} --seed {seed}")
+                n += 1
+    print(f"# {n} cuantizaciones + {len(MODELS)} referencias bf16 = {n + len(MODELS)} corridas")
+
+
+def cmd_quantize(args):
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+    tok = AutoTokenizer.from_pretrained(args.model, revision=args.revision)
+    model = AutoModelForCausalLM.from_pretrained(args.model, revision=args.revision,
+                                                 torch_dtype=torch.float32)  # en CPU, fp32
+    model.eval()
+    tag = run_tag(args.model, args.method, args.bits, args.seed)
+    meta = {"model": args.model,
+            "revision": args.revision or getattr(model.config, "_commit_hash", None),
+            "method": args.method, "bits": args.bits, "group_size": GROUP[args.bits],
+            "scheme": "asym, min-max por grupo, W{}A16".format(args.bits),
+            "excluded": ["router (mlp.gate)", "lm_head", "embeddings"]}
+
+    cfg = make_config(args.method, args.bits)
+    if args.method == "rtn":
+        model = convert(prepare(model, cfg))
+    else:
+        meta.update({"seed": args.seed, "calib_dataset": "mit-han-lab/pile-val-backup",
+                     "nsamples": args.nsamples, "seqlen": args.seqlen, "percdamp": 0.01})
+        batches = calib_batches(tok, args.nsamples, args.seqlen, args.seed)
+        counts, hooks = add_expert_counters(model)
+        model = prepare(model, cfg)
+        for b in batches:          # INC captura las entradas del primer bloque
+            model(b.to(args.device))
+        model = convert(model)
+        for h in hooks:
+            h.remove()
+        if counts:  # MoE: cada bloque se ejecuta 2 veces en GPTQ (recolección + propagación)
+            meta["expert_tokens"] = {k: v // 2 for k, v in counts.items()}
+            meta["expert_tokens_min"] = min(counts.values()) // 2
+            meta["experts_with_0_tokens"] = sum(v == 0 for v in counts.values())
+            print("tokens por experto: min", meta["expert_tokens_min"],
+                  "| con 0 tokens:", meta["experts_with_0_tokens"])
+
+    meta["n_quant_layers"], meta["n_expert_layers"] = check_modules(model)
+    save_quantized(model, os.path.join(args.out, tag), meta)
+
+    # Verificación: ninguna capa de experto quedó en ceros
+    inc_to_bf16_(model)
+    zeros = [n for n, m in model.named_modules()
+             if ".experts." in n and isinstance(m, nn.Linear) and not m.weight.any()]
+    assert not zeros, f"{len(zeros)} capas de expertos quedaron en ceros, p. ej. {zeros[:3]}"
+
+
+def cmd_eval(args):
+    from lm_eval import simple_evaluate
+    from lm_eval.models.huggingface import HFLM
+    if args.quantized:
+        model, tok, meta = load_quantized(args.quantized, device=args.device)
+        out_dir = args.quantized
+    else:
+        from transformers import AutoModelForCausalLM, AutoTokenizer
+        tok = AutoTokenizer.from_pretrained(args.model, revision=args.revision)
+        model = AutoModelForCausalLM.from_pretrained(args.model, revision=args.revision,
+                                                     torch_dtype=torch.bfloat16).to(args.device).eval()
+        out_dir = os.path.join(args.out, args.model.split("/")[-1] + "_bf16")
+        os.makedirs(out_dir, exist_ok=True)
+    lm = HFLM(pretrained=model, tokenizer=tok, batch_size=args.batch_size)
+    res = simple_evaluate(model=lm, tasks=args.tasks.split(","), limit=args.limit,
+                          num_fewshot=args.num_fewshot)
+    name = "eval_" + args.tasks.replace(",", "+")[:80] + (f"_limit{args.limit}" if args.limit else "") + ".json"
+    with open(os.path.join(out_dir, name), "w") as f:
+        json.dump({"tasks": args.tasks, "limit": args.limit, "num_fewshot": args.num_fewshot,
+                   "results": res["results"]}, f, indent=2, default=str)
+    print(json.dumps(res["results"], indent=2, default=str))
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("grid")
+
+    q = sub.add_parser("quantize")
+    q.add_argument("--model", required=True)
+    q.add_argument("--revision", default=None)      # commit de HF; por defecto el actual (se registra)
+    q.add_argument("--method", choices=["rtn", "gptq"], required=True)
+    q.add_argument("--bits", type=int, choices=[8, 4, 3, 2], required=True)
+    q.add_argument("--seed", type=int, default=0)   # semilla de la muestra de calibración (GPTQ)
+    q.add_argument("--nsamples", type=int, default=128)
+    q.add_argument("--seqlen", type=int, default=2048)
+    q.add_argument("--device", default="cuda")
+    q.add_argument("--out", default="modelos_cuantizados")
+
+    e = sub.add_parser("eval")
+    g = e.add_mutually_exclusive_group(required=True)
+    g.add_argument("--quantized", help="carpeta guardada por `quantize`")
+    g.add_argument("--model", help="id de HF para evaluar la referencia bf16")
+    e.add_argument("--revision", default=None)
+    e.add_argument("--tasks", required=True)        # métricas por definir: se pasan explícitas
+    e.add_argument("--limit", type=float, default=None)
+    e.add_argument("--num-fewshot", type=int, default=None)
+    e.add_argument("--batch-size", default="auto")
+    e.add_argument("--device", default="cuda")
+    e.add_argument("--out", default="modelos_cuantizados")
+
+    args = ap.parse_args()
+    {"grid": cmd_grid, "quantize": cmd_quantize, "eval": cmd_eval}[args.cmd](args)
+
+
+if __name__ == "__main__":
+    main()
