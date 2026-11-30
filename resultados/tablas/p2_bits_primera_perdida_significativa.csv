@@ -1,0 +1,9 @@
+benchmark,,belebele,belebele,global_mmlu_full,global_mmlu_full,mgsm_native_cot,mgsm_native_cot
+lang,,en,es,en,es,en,es
+modelo,metodo,,,,,,
+OLMo-2-1124-7B,rtn,3.0,3.0,3.0,3.0,3.0,3.0
+OLMoE-1B-7B-0125,gptq,,,,3.0,,
+OLMoE-1B-7B-0125,rtn,4.0,3.0,3.0,3.0,3.0,3.0
+Qwen3-30B-A3B-Base,rtn,3.0,3.0,4.0,3.0,,
+Qwen3-4B-Base,gptq,3.0,3.0,3.0,3.0,3.0,3.0
+Qwen3-4B-Base,rtn,3.0,3.0,3.0,3.0,3.0,3.0

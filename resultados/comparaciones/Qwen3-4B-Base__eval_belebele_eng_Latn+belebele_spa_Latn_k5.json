@@ -1,0 +1,23 @@
+{
+  "ref": "/sessions/rcw-01nwbkdh8vlnb5dxvrsg672v/mnt/PRO12_handoff/pro12_ptq/resultados/eval/Qwen3-4B-Base_bf16/eval_belebele_eng_Latn+belebele_spa_Latn_k5_bs2_samples.jsonl.gz",
+  "quant": [
+    "/sessions/rcw-01nwbkdh8vlnb5dxvrsg672v/mnt/PRO12_handoff/pro12_ptq/resultados/eval/Qwen3-4B-Base_gptq_w2g32_s0/eval_belebele_eng_Latn+belebele_spa_Latn_k5_bs2_samples.jsonl.gz",
+    "/sessions/rcw-01nwbkdh8vlnb5dxvrsg672v/mnt/PRO12_handoff/pro12_ptq/resultados/eval/Qwen3-4B-Base_gptq_w3g64_s0/eval_belebele_eng_Latn+belebele_spa_Latn_k5_bs2_samples.jsonl.gz",
+    "/sessions/rcw-01nwbkdh8vlnb5dxvrsg672v/mnt/PRO12_handoff/pro12_ptq/resultados/eval/Qwen3-4B-Base_gptq_w4g64_s0/eval_belebele_eng_Latn+belebele_spa_Latn_k5_bs2_samples.jsonl.gz",
+    "/sessions/rcw-01nwbkdh8vlnb5dxvrsg672v/mnt/PRO12_handoff/pro12_ptq/resultados/eval/Qwen3-4B-Base_gptq_w4g64_s1/eval_belebele_eng_Latn+belebele_spa_Latn_k5_bs2_samples.jsonl.gz",
+    "/sessions/rcw-01nwbkdh8vlnb5dxvrsg672v/mnt/PRO12_handoff/pro12_ptq/resultados/eval/Qwen3-4B-Base_gptq_w4g64_s2/eval_belebele_eng_Latn+belebele_spa_Latn_k5_bs2_samples.jsonl.gz",
+    "/sessions/rcw-01nwbkdh8vlnb5dxvrsg672v/mnt/PRO12_handoff/pro12_ptq/resultados/eval/Qwen3-4B-Base_gptq_w8g128_s0/eval_belebele_eng_Latn+belebele_spa_Latn_k5_bs2_samples.jsonl.gz",
+    "/sessions/rcw-01nwbkdh8vlnb5dxvrsg672v/mnt/PRO12_handoff/pro12_ptq/resultados/eval/Qwen3-4B-Base_rtn_w2g32/eval_belebele_eng_Latn+belebele_spa_Latn_k5_bs2_samples.jsonl.gz",
+    "/sessions/rcw-01nwbkdh8vlnb5dxvrsg672v/mnt/PRO12_handoff/pro12_ptq/resultados/eval/Qwen3-4B-Base_rtn_w3g64/eval_belebele_eng_Latn+belebele_spa_Latn_k5_bs2_samples.jsonl.gz",
+    "/sessions/rcw-01nwbkdh8vlnb5dxvrsg672v/mnt/PRO12_handoff/pro12_ptq/resultados/eval/Qwen3-4B-Base_rtn_w4g64/eval_belebele_eng_Latn+belebele_spa_Latn_k5_bs2_samples.jsonl.gz",
+    "/sessions/rcw-01nwbkdh8vlnb5dxvrsg672v/mnt/PRO12_handoff/pro12_ptq/resultados/eval/Qwen3-4B-Base_rtn_w8g128/eval_belebele_eng_Latn+belebele_spa_Latn_k5_bs2_samples.jsonl.gz",
+    "/sessions/rcw-01nwbkdh8vlnb5dxvrsg672v/mnt/PRO12_handoff/pro12_ptq/resultados/eval/Qwen3-4B-Base_bf16/eval_belebele_eng_Latn+belebele_spa_Latn_k5_bs1_samples.jsonl.gz"
+  ],
+  "boot": 10000,
+  "nivel": 95.0,
+  "seed": 0,
+  "tasks": [],
+  "metric": null,
+  "per_task": false,
+  "by": null
+}
