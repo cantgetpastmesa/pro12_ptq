@@ -68,10 +68,13 @@ se lanza cada script).
 Python 3.12. Con [uv](https://docs.astral.sh/uv/) (o `pip`):
 
 ```bash
-uv venv --python 3.12 .venv && source .venv/bin/activate
-# solo en servidores con GPU NVIDIA (CUDA 12.6), antes del resto:
-uv pip install "torch==2.14.*" --index-url https://download.pytorch.org/whl/cu126
+uv venv --python-preference only-managed --python 3.12 .venv && source .venv/bin/activate   # Python de uv: trae los headers que Triton necesita
+# CPU / Mac:
 uv pip install -r requirements.txt
+# servidores con GPU NVIDIA (CUDA 12.6): primero torch con CUDA, luego el resto SIN torch
+# (si no, se reemplaza la versión +cu126 por la de PyPI)
+uv pip install "torch==2.14.*" --index-url https://download.pytorch.org/whl/cu126
+grep -v '^torch' requirements.txt > /tmp/req.txt && uv pip install -r /tmp/req.txt
 python -m ipykernel install --user --name pro12     # kernel para los notebooks
 ```
 
@@ -117,8 +120,8 @@ Los pasos y el hardware donde se corrieron. Los comandos se lanzan desde la raí
 | 2 | 30 cuantizaciones GPTQ (5 modelos × w8, w4 ×3 semillas, w3, w2) | `python src/cola.py --gpus 0,1,2,3` | ml-server03 |
 | 3 | Ítem D: GPTQ w4 de Qwen3-4B calibrada en C4-en y C4-es (3 semillas) | `bash scripts/cuantizar_D.sh c4-en` y `... c4-es` | ml-server03 |
 | 4 | Ítem E: ablaciones de precisión mixta | `bash scripts/ablaciones_E.sh <modelo>` | ml-server03 |
-| 5 | Pase de evaluación, 4 modelos pequeños (+ ítem D) | `python src/cola_eval.py --modelos ... --borrar --borrar-base` | L40 |
-| 6 | Pase de evaluación, Qwen3-30B-A3B | `python src/cola_eval.py --modelos Qwen/Qwen3-30B-A3B-Base --borrar --batch-size 4 --max-memory 0:42GiB,1:24GiB` | ml-server03 |
+| 5 | Pase de evaluación, 4 modelos pequeños (+ ítem D) | `python src/cola_eval.py --modelos ... --batch-size 4 --borrar --borrar-base` | L40 |
+| 6 | Pase de evaluación, Qwen3-30B-A3B | `python src/cola_eval.py --modelos Qwen/Qwen3-30B-A3B-Base --borrar --batch-size 2 --batch-ruido 1 --max-memory 0:28GiB,1:42GiB` | ml-server03 |
 | 7 | Traer los resultados a `resultados/eval/` y ejecutar el notebook 04 | ver `notebooks/03_evaluacion.ipynb`, sección 3.1 | — |
 
 Los comandos completos (con las subidas desde el Mac, el ítem D y los planes B de memoria)

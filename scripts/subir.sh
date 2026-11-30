@@ -27,11 +27,18 @@ ORDEN="${ORDEN:-w4g64_s0 w3g64_s0 w2g32_s0 w4g64_s1 w4g64_s2 w8g128_s0}"   # = P
 ahora() { date '+%Y-%m-%d %H:%M'; }
 remoto() { $SSH "$DEST" "$1"; }
 libre_gb() { remoto "df -BG --output=avail $REMOTO | tail -1 | tr -dc 0-9"; }
-base_gb() {   # modelo base en bf16 que el servidor descargará de HF (aprox.)
+base_gb() {   # GB que ocupa el modelo base en la caché de HF (los OLMo están guardados en fp32)
   case "$1" in
-    Qwen3-4B-Base) echo 9 ;; OLMoE-1B-7B-0125) echo 14 ;; OLMo-2-0425-1B) echo 3 ;;
-    OLMo-2-1124-7B) echo 15 ;; Qwen3-30B-A3B-Base) echo 62 ;; *) echo 20 ;;
+    Qwen3-4B-Base) echo 9 ;; OLMoE-1B-7B-0125) echo 28 ;; OLMo-2-0425-1B) echo 6 ;;
+    OLMo-2-1124-7B) echo 30 ;; Qwen3-30B-A3B-Base) echo 62 ;; *) echo 30 ;;
   esac
+}
+base_pendiente_gb() {   # 0 si el servidor ya tiene el modelo base en su caché de HF; si no, base_gb
+  if [ "$(remoto "ls -d ~/.cache/huggingface/hub/models--*--$1/snapshots/*/ >/dev/null 2>&1 && echo si")" = "si" ]; then
+    echo 0
+  else
+    base_gb "$1"
+  fi
 }
 subir_con_reintentos() {   # $1 = carpeta
   local n=0
@@ -63,9 +70,10 @@ for M in "$@"; do
   if [ -z "$pendientes" ]; then
     echo "[$(ahora)] $M: nada que subir (ya está en el servidor o ya se evaluó)"; continue
   fi
-  necesita=$((falta_kb / 1000000 + 1 + $(base_gb "$M") + MARGEN_GB))
   avisado=0
   while :; do
+    # se recalcula en cada vuelta: si cola_eval.py ya descargó la base, no hay que reservarle espacio
+    necesita=$((falta_kb / 1000000 + 1 + $(base_pendiente_gb "$M") + MARGEN_GB))
     libre=$(libre_gb)
     [ -n "$libre" ] && [ "$libre" -ge "$necesita" ] && break
     if [ $avisado -eq 0 ] || [ $((avisado % 6)) -eq 0 ]; then

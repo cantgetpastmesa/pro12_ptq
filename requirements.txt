@@ -3,6 +3,7 @@
 #
 # torch: en los servidores con GPU instalar primero la rueda de CUDA 12.6:
 #   uv pip install "torch==2.14.*" --index-url https://download.pytorch.org/whl/cu126
+#   grep -v '^torch' requirements.txt > /tmp/req.txt && uv pip install -r /tmp/req.txt
 # (en un Mac o en CPU basta `pip install -r requirements.txt`).
 torch==2.14.1
 # transformers DEBE ser < 5: en v5 los expertos MoE son tensores 3-D fusionados que INC y el

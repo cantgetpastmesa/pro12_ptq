@@ -180,7 +180,7 @@ mismo protocolo con `c4/multilingual/c4-es-validation.tfrecord-00000-of-00016`.
 - Respuesta en opción múltiple: la opción de mayor log-verosimilitud; en MGSM, extracción del
   número final **[DECIDIR: filtro `flexible-extract` (el del notebook 04) o `strict-match`]**.
 - Se descartaron XNLI y PAWS-X: los modelos base de este tamaño quedan cerca del azar.
-- Controles numéricos: tamaño de lote fijo (8; 4 en el 30B), log-softmax en fp32 (en bf16 los
+- Controles numéricos: tamaño de lote fijo (4 en la L40; 2 en el 30B, por la memoria del log-softmax en fp32 sobre vocabularios de 100–152 mil tokens), log-softmax en fp32 (en bf16 los
   log-verosimilitudes se redondean y aparecen empates), y todas las configuraciones de un
   modelo en el mismo tipo de GPU (L40 para los cuatro pequeños; A40 para el 30B).
 - **Ruido de fondo**: la referencia bf16 se evalúa dos veces con lotes distintos; los *flips*

@@ -24,13 +24,18 @@ Ejemplos
       --evals "global_mmlu_full_en,global_mmlu_full_es|5|50" --evals "belebele_eng_Latn,belebele_spa_Latn|5|" \\
       --ppl c4-en
   CUDA_VISIBLE_DEVICES=0,1 python evaluar.py --quantized modelos_cuantizados/Qwen3-30B-A3B-Base_gptq_w4g64_s0 \\
-      --batch-size 4 --max-memory 0:42GiB,1:24GiB --evals "..." --ppl c4-en,c4-es --rutas c4-en,c4-es
+      --batch-size 2 --max-memory 0:28GiB,1:42GiB --evals "..." --ppl c4-en,c4-es --rutas c4-en,c4-es
+
+Lote: --batch-size para todos los grupos, salvo los que fijan el suyo con un cuarto campo
+  ("tareas|k|límite|lote"). Cada grupo usa siempre el mismo lote en todas las configuraciones
+  de un modelo (va en el nombre del archivo y comparar.py solo empareja lotes iguales).
 
 --max-memory: límite por GPU para repartir el modelo. Con él se usa device_map="sequential"
   (llena la GPU 0 hasta su límite y sigue con la 1). Con "auto" (balanceado) accelerate reparte
-  por igual y luego recorta con el límite, lo que puede mandar capas a la CPU. La última GPU
-  tiene el lm_head y calcula los log-softmax en fp32 sobre todo el vocabulario, así que
-  necesita espacio libre: por eso en el 30B se deja ~2/3 del modelo en la GPU 0.
+  por igual y luego recorta con el límite, lo que puede mandar capas a la CPU. accelerate
+  devuelve los logits a la GPU 0 (la de la entrada) y lm-eval los pasa a log-softmax en fp32
+  ahí: con el vocabulario de Qwen (152k) y prompts de ~4000 tokens eso son ~5 veces el tamaño
+  de los logits en bf16 (~12 GB a lote 2), así que la GPU 0 lleva la MENOR parte del modelo.
 
 Normalmente no se llama a mano: lo lanza cola_eval.py, una vez por configuración.
 """
@@ -60,21 +65,25 @@ RUTAS_VENTANAS = 16      # 16 x 2048 = 32.768 tokens por configuración (~1 min)
 
 
 def parse_grupo(s: str):
-    """Convierte ``"tareas|k|límite"`` en ``(tareas, k, límite)``.
+    """Convierte ``"tareas|k|límite[|lote]"`` en ``(tareas, k, límite, lote)``.
+
+    El cuarto campo, opcional, fija el tamaño de lote de ESE grupo (p. ej. 8 para MGSM, que es
+    generativa y casi no usa memoria, mientras las de opción múltiple van con un lote menor
+    porque el log-softmax en fp32 sobre todo el vocabulario sí la usa).
 
     Args:
-        s: Cadena con las tareas separadas por comas, el número de ejemplos k-shot y el
-            límite de ítems por subtarea; k y límite pueden ir vacíos.
+        s: Cadena con las tareas separadas por comas, el número de ejemplos k-shot, el
+            límite de ítems por subtarea y el lote; k, límite y lote pueden ir vacíos.
 
     Returns:
-        Tupla ``(tareas: str, k: int | None, limite: float | None)``.
+        Tupla ``(tareas: str, k: int | None, limite: float | None, lote: int | None)``.
     """
-    tareas, k, lim = [p.strip() for p in (s.split("|") + ["", ""])[:3]]
-    return tareas, (int(k) if k else None), (float(lim) if lim else None)
+    tareas, k, lim, bs = [p.strip() for p in (s.split("|") + ["", "", ""])[:4]]
+    return tareas, (int(k) if k else None), (float(lim) if lim else None), (int(bs) if bs else None)
 
 
 def parse_max_memory(s: str):
-    """Convierte ``"0:42GiB,1:24GiB,cpu:100GiB"`` en el diccionario que espera accelerate.
+    """Convierte ``"0:28GiB,1:42GiB,cpu:100GiB"`` en el diccionario que espera accelerate.
 
     Args:
         s: Lista ``dispositivo:límite`` separada por comas, o None / cadena vacía.
@@ -183,7 +192,8 @@ def evaluar_lm_eval(lm, grupo, args, out_dir, extra):
 
     Args:
         lm: Modelo envuelto en ``lm_eval.models.huggingface.HFLM``.
-        grupo: Tupla ``(tareas, k, límite)`` de :func:`parse_grupo`.
+        grupo: Tupla ``(tareas, k, límite, lote)`` de :func:`parse_grupo`; ``lm`` ya
+            tiene ese lote (o el de ``--batch-size`` si el grupo no fija uno).
         args: Argumentos de la línea de comandos.
         out_dir: Carpeta de la configuración.
         extra: Metadatos adicionales que se guardan en el .json (entorno, meta, tiempo).
@@ -193,8 +203,9 @@ def evaluar_lm_eval(lm, grupo, args, out_dir, extra):
     """
     import inc_rtn_gptq as G
     from lm_eval import simple_evaluate
-    tareas, k, limite = grupo
-    nombre = G.eval_basename(tareas, k, args.batch_size, limite)
+    tareas, k, limite, bs = grupo
+    bs = bs or args.batch_size
+    nombre = G.eval_basename(tareas, k, bs, limite)
     if os.path.exists(os.path.join(out_dir, nombre + "_samples.jsonl.gz")):
         print(f"[ya existe] {nombre}")
         return False
@@ -208,7 +219,7 @@ def evaluar_lm_eval(lm, grupo, args, out_dir, extra):
                           task_manager=task_manager, random_seed=0, numpy_random_seed=1234,
                           torch_random_seed=1234, fewshot_random_seed=1234)
     with open(os.path.join(out_dir, nombre + ".json"), "w") as f:
-        json.dump({"tasks": tareas, "limit": limite, "num_fewshot": k, "batch_size": args.batch_size,
+        json.dump({"tasks": tareas, "limit": limite, "num_fewshot": k, "batch_size": bs,
                    "results": res["results"], "configs": res.get("configs"),
                    "minutos": round((time.time() - t0) / 60, 2), **extra}, f, indent=2, default=str)
     # temporal + renombrar: el archivo de muestras es la señal de "hecho" para cola_eval.py
@@ -334,10 +345,11 @@ def main():
     g.add_argument("--model", help="id de HF (o carpeta local) para bf16 o RTN en memoria")
     ap.add_argument("--revision", default=None, help="commit de HF (el mismo de las GPTQ)")
     ap.add_argument("--rtn-bits", type=int, choices=[8, 4, 3, 2], default=None)
-    ap.add_argument("--evals", action="append", default=[], help='"tareas|k|límite", repetible')
-    ap.add_argument("--batch-size", type=int, default=8, help="lote de lm-eval (fijo: va en el nombre)")
+    ap.add_argument("--evals", action="append", default=[], help='"tareas|k|límite[|lote]", repetible')
+    ap.add_argument("--batch-size", type=int, default=8,
+                    help="lote de lm-eval de los grupos que no fijan el suyo (fijo: va en el nombre)")
     ap.add_argument("--device", default="auto")
-    ap.add_argument("--max-memory", default=None, help='p. ej. "0:42GiB,1:24GiB" (usa device_map=sequential)')
+    ap.add_argument("--max-memory", default=None, help='p. ej. "0:28GiB,1:42GiB" (usa device_map=sequential)')
     ap.add_argument("--include-path", default=None, help="carpeta con tareas propias (YAML)")
     ap.add_argument("--out", default="modelos_cuantizados")
     ap.add_argument("--ppl", default="", help="corpus separados por comas: c4-en,c4-es")
@@ -370,14 +382,22 @@ def main():
         devs = sorted({str(v) for v in model.hf_device_map.values()})
         print(f"dispositivos: {devs}")
         if any(d in ("cpu", "disk") for d in devs) and torch.cuda.is_available():
-            print("[aviso] parte del modelo quedó en CPU/disco: será muy lento (revisar --max-memory)")
+            # Sin esto la evaluación sigue en la CPU, ~100 veces más lenta, durante horas. Causas vistas:
+            # PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True en una vGPU (la L40-48C), que impide
+            # reservar memoria en la GPU, o un --max-memory que no alcanza para el modelo.
+            sys.exit("ERROR: parte del modelo quedó en CPU/disco aunque hay GPU. Revisar --max-memory y, en una "
+                     "vGPU, no usar PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True. No se evaluó nada.")
 
     if args.evals:
         from lm_eval.models.huggingface import HFLM
         # Lote FIJO y log-softmax en fp32: ver cmd_eval en inc_rtn_gptq.py
-        lm = HFLM(pretrained=model, tokenizer=tok, batch_size=args.batch_size, softmax_dtype="float32")
+        lms = {}      # un envoltorio de lm-eval por tamaño de lote (el modelo se carga una sola vez)
         for s in args.evals:
-            evaluar_lm_eval(lm, parse_grupo(s), args, out_dir, extra)
+            grupo = parse_grupo(s)
+            bs = grupo[3] or args.batch_size
+            if bs not in lms:
+                lms[bs] = HFLM(pretrained=model, tokenizer=tok, batch_size=bs, softmax_dtype="float32")
+            evaluar_lm_eval(lms[bs], grupo, args, out_dir, extra)
     for c in [c for c in args.ppl.split(",") if c]:
         medir_ppl(model, tok, c, args, out_dir, extra)
     for c in [c for c in args.rutas.split(",") if c]:

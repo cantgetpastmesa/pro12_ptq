@@ -11,6 +11,8 @@ Pruebas en CPU de lo nuevo del pase de evaluación: evaluar.py, enrutamiento.py 
       reanudación ("nada pendiente") y --dry-run
   E6  analisis.py sobre esas salidas reales: inventario, comparar.py por modelo y grupo (con
       el ruido), tablas es - en, perplejidades y rutas
+  E7  lote por grupo ("tareas|k|límite|lote"): opción múltiple con un lote y la generativa con
+      otro; el ruido usa la mitad de cada uno; reanudación y comparaciones con esos lotes
 
 Usa un MoE diminuto (arquitectura OLMoE, pesos aleatorios), tareas propias en inglés y español
 (opción múltiple y generativa) y un texto local en lugar de C4, así que no necesita red.
@@ -327,6 +329,26 @@ with tempfile.TemporaryDirectory() as d:
     rut = A.cargar_rutas(out2)
     chequear("rutas: 5 cuantizadas + ruido, 2 corpus, 2 capas = 24 filas",
              len(rut) == 24 and rut[rut.config.str.startswith("ruido")].lote.eq(1).all(), str(len(rut)))
+
+    # ------------------------------------------------------------------ E7
+    titulo("E7  lote por grupo (opción múltiple lote 2, generativa lote 8)")
+    out3 = os.path.join(d, "cola_lotes")
+    cola3 = ["--modelos", mdir, "--gptq", "", "--sin-rtn", "--sin-ppl", "--sin-rutas", "--out", out3,
+             "--include-path", tareas, "--batch-size", "2", "--evals", f"{g1}|2|", "--evals", f"{g2}|2||8", *textos]
+    s = correr("cola_eval.py", *cola3, cwd=d)
+    f = set(os.listdir(os.path.join(out3, "tiny-OLMoE_bf16")))
+    esperados = {G.eval_basename(g1, 2, 2, None), G.eval_basename(g1, 2, 1, None),
+                 G.eval_basename(g2, 2, 8, None), G.eval_basename(g2, 2, 4, None)}
+    chequear("archivos: mc lote 2 y 1 (ruido), gen lote 8 y 4 (ruido)",
+             {e + "_samples.jsonl.gz" for e in esperados} <= f, str(sorted(x for x in f if x.endswith(".gz"))))
+    j = json.load(open(os.path.join(out3, "tiny-OLMoE_bf16", G.eval_basename(g2, 2, 8, None) + ".json")))
+    chequear("el .json registra el lote del grupo", j["batch_size"] == 8)
+    s = correr("cola_eval.py", *cola3, cwd=d)
+    chequear("relanzar -> nada pendiente", "nada pendiente" in s)
+    pref = A.correr_comparaciones(out3, os.path.join(d, "comp3"), boot=100)
+    comp3 = A.cargar_comparaciones(os.path.join(d, "comp3"))
+    chequear("comparaciones: el ruido de cada grupo con su propio lote",
+             sorted(set(comp3.config)) == ["ruido (bf16, lote 1)", "ruido (bf16, lote 4)"], str(sorted(set(comp3.config))))
 
 print("\n" + ("TODO OK" if not fallos else "FALLOS:\n  " + "\n  ".join(fallos)))
 sys.exit(1 if fallos else 0)

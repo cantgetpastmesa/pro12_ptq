@@ -12,16 +12,21 @@ rutas de los expertos (ítem E, solo MoE).
 Uso (dentro de tmux; las GPUs se eligen con CUDA_VISIBLE_DEVICES, como siempre):
   # L40: los 4 modelos pequeños, con subidas desde el Mac (subir.sh)
   python cola_eval.py --modelos Qwen/Qwen3-4B-Base,allenai/OLMoE-1B-7B-0125,allenai/OLMo-2-0425-1B,allenai/OLMo-2-1124-7B \\
-      --borrar --borrar-base
-  # ml-server03: el 30B en 2 A40 (lote 4, ruido con lote 2, 2/3 del modelo en la GPU 0)
+      --batch-size 4 --borrar --borrar-base
+  # ml-server03: el 30B en 2 A40 (lote 2, ruido con lote 1, ~28 GiB del modelo en la GPU 0)
   CUDA_VISIBLE_DEVICES=0,1 python cola_eval.py --modelos Qwen/Qwen3-30B-A3B-Base --borrar \\
-      --batch-size 4 --max-memory 0:42GiB,1:24GiB
+      --batch-size 2 --batch-ruido 1 --max-memory 0:28GiB,1:42GiB
   # Ítem D (calibración en español): solo las 3 semillas w4 calibradas en C4-es, sin MGSM
   python cola_eval.py --modelos Qwen/Qwen3-4B-Base --calib c4-es --gptq 4:0,4:1,4:2 --sin-rtn --sin-ruido \\
       --evals "global_mmlu_full_en,global_mmlu_full_es|5|50" --evals "belebele_eng_Latn,belebele_spa_Latn|5|"
   python cola_eval.py --modelos ... --dry-run          # solo el estado de cada configuración
 
-Evaluaciones: grupos "tareas|k-shot|límite por subtarea" (--evals, repetible; reemplaza a estos):
+Evaluaciones: grupos "tareas|k-shot|límite por subtarea[|lote]" (--evals, repetible; reemplaza a estos).
+  El cuarto campo fija el lote de ese grupo (el ruido usa la mitad); sin él, --batch-size.
+  Ejemplo de la L40: opción múltiple con lote 2 (memoria) y MGSM con lote 8 (velocidad):
+    --batch-size 2 --evals "global_mmlu_full_en,global_mmlu_full_es|5|50" --evals "belebele_eng_Latn,belebele_spa_Latn|5|"
+    --evals "mgsm_native_cot_en,mgsm_native_cot_es|8||8"
+  Por defecto:
   "global_mmlu_full_en,global_mmlu_full_es|5|50"   50 preguntas por materia e idioma (~2.850)
   "belebele_eng_Latn,belebele_spa_Latn|5|"          completo: 900 por idioma
   "mgsm_native_cot_en,mgsm_native_cot_es|8|"        generativa, cadena de pensamiento en el idioma
@@ -69,8 +74,8 @@ EVALS_POR_DEFECTO = ["global_mmlu_full_en,global_mmlu_full_es|5|50",
                      "belebele_eng_Latn,belebele_spa_Latn|5|",
                      "mgsm_native_cot_en,mgsm_native_cot_es|8|"]
 PRIORIDAD_GPTQ = [(4, 0), (3, 0), (2, 0), (4, 1), (4, 2), (8, 0)]
-BASE_GB = {"Qwen3-30B-A3B-Base": 62, "OLMoE-1B-7B-0125": 14, "OLMo-2-1124-7B": 15, "Qwen3-4B-Base": 9,
-           "OLMo-2-0425-1B": 3}    # tamaño del modelo base en bf16 (otros: 20 GB)
+BASE_GB = {"Qwen3-30B-A3B-Base": 62, "OLMoE-1B-7B-0125": 28, "OLMo-2-1124-7B": 30, "Qwen3-4B-Base": 9,
+           "OLMo-2-0425-1B": 6}    # GB del modelo base en la caché de HF: los OLMo están en fp32 (otros: 30 GB)
 
 
 def base_en_cache(m: str) -> bool:
@@ -97,15 +102,39 @@ class Grupo:
         tareas: Nombres de tareas separados por comas.
         k: Número de ejemplos k-shot (None = el de la tarea).
         limite: Ítems por subtarea (None = todos).
+        bs: Tamaño de lote propio del grupo (None = el de la configuración). La corrida de ruido
+            usa la mitad.
     """
     tareas: str
     k: object
     limite: object
+    bs: object = None
 
-    def texto(self) -> str:
-        """Forma ``"tareas|k|límite"`` que entiende evaluar.py."""
+    def texto(self, bs=None) -> str:
+        """Forma ``"tareas|k|límite[|lote]"`` que entiende evaluar.py.
+
+        Args:
+            bs: Lote a escribir en lugar del propio del grupo (lo usa la corrida de ruido).
+
+        Returns:
+            La cadena del grupo.
+        """
         lim = "" if self.limite is None else (int(self.limite) if float(self.limite).is_integer() else self.limite)
-        return f"{self.tareas}|{'' if self.k is None else self.k}|{lim}"
+        b = bs if bs is not None else self.bs
+        return f"{self.tareas}|{'' if self.k is None else self.k}|{lim}" + ("" if b is None else f"|{b}")
+
+    def lote(self, t) -> int:
+        """Lote efectivo de este grupo en la configuración ``t``.
+
+        Args:
+            t: :class:`Trabajo`; si es la corrida de ruido y el grupo fija su lote, se usa la mitad.
+
+        Returns:
+            El tamaño de lote.
+        """
+        if self.bs is None:
+            return t.bs
+        return max(1, self.bs // 2) if t.tipo == "ruido" else self.bs
 
     def archivo(self, G, bs: int) -> str:
         """Nombre del archivo de muestras que escribe la evaluación con lote ``bs``.
@@ -160,17 +189,17 @@ def ahora() -> str:
 
 
 def parse_grupo(s: str) -> Grupo:
-    """Convierte ``"tareas|k|límite"`` en un :class:`Grupo`.
+    """Convierte ``"tareas|k|límite[|lote]"`` en un :class:`Grupo`.
 
     Args:
-        s: Cadena del grupo; k y límite pueden ir vacíos.
+        s: Cadena del grupo; k, límite y lote pueden ir vacíos.
 
     Returns:
         El grupo.
     """
-    partes = (s.split("|") + ["", ""])[:3]
-    tareas, k, lim = [p.strip() for p in partes]
-    return Grupo(tareas, int(k) if k else None, float(lim) if lim else None)
+    partes = (s.split("|") + ["", "", ""])[:4]
+    tareas, k, lim, bs = [p.strip() for p in partes]
+    return Grupo(tareas, int(k) if k else None, float(lim) if lim else None, int(bs) if bs else None)
 
 
 def parse_gptq(s: str):
@@ -283,7 +312,7 @@ def archivos_esperados(t, grupos, G):
     """
     import evaluar as E
     seqlen, ppl_ventanas, rutas_ventanas = E.SEQLEN, E.PPL_VENTANAS, E.RUTAS_VENTANAS
-    d = {f"g{i}": os.path.join(t.carpeta, g.archivo(G, t.bs)) for i, g in enumerate(grupos)}
+    d = {f"g{i}": os.path.join(t.carpeta, g.archivo(G, g.lote(t))) for i, g in enumerate(grupos)}
     for c in t.ppl:
         d[f"ppl:{c}"] = os.path.join(t.carpeta, f"ppl_{c}_{ppl_ventanas}x{seqlen}.json")
     for c in t.rutas:
@@ -302,7 +331,7 @@ def main():
     ap.add_argument("--out", default="modelos_cuantizados")
     ap.add_argument("--batch-size", type=int, default=8)
     ap.add_argument("--batch-ruido", type=int, default=None, help="lote del ruido (por defecto batch-size // 2)")
-    ap.add_argument("--max-memory", default=None, help='límite por GPU, p. ej. "0:42GiB,1:24GiB"')
+    ap.add_argument("--max-memory", default=None, help='límite por GPU, p. ej. "0:28GiB,1:42GiB"')
     ap.add_argument("--include-path", default=None)
     ap.add_argument("--borrar", action="store_true")
     ap.add_argument("--borrar-base", action="store_true")
@@ -330,6 +359,10 @@ def main():
         ap.error(f"--batch-ruido ({args.batch_ruido}) debe ser distinto de --batch-size: el ruido de fondo "
                  "es justamente el cambio de lote (o usen --sin-ruido)")
     args.gptq_lista = parse_gptq(args.gptq)
+    for s_ in (args.evals or []):
+        bs_ = parse_grupo(s_).bs
+        if bs_ is not None and bs_ < 2 and not args.sin_ruido:
+            ap.error(f"el grupo '{s_}' fija lote {bs_}: el ruido de fondo usa la mitad, así que debe ser >= 2")
 
     sys.path.insert(0, AQUI)
     import inc_rtn_gptq as G
@@ -369,7 +402,7 @@ def main():
           f"lote {args.batch_size} (ruido {args.batch_ruido}) | max_memory {args.max_memory or '-'} | "
           f"CUDA_VISIBLE_DEVICES={os.environ.get('CUDA_VISIBLE_DEVICES', '(todas)')}")
     for i, g in enumerate(grupos):
-        print(f"   grupo g{i}: {g.tareas} | k={g.k} | límite={g.limite}")
+        print(f"   grupo g{i}: {g.tareas} | k={g.k} | límite={g.limite} | lote={g.bs or args.batch_size}")
     for m in modelos:
         print(f"   {m}: revisión {revs[m] or '(ninguna en meta.json: se usa la actual de HF)'}")
     if args.dry_run:
@@ -450,7 +483,7 @@ def main():
                 cmd += ["--rtn-bits", str(t.bits)]
         for i, g in enumerate(grupos):
             if f"g{i}" in faltan:
-                cmd += ["--evals", g.texto()]
+                cmd += ["--evals", g.texto(g.lote(t) if g.bs is not None else None)]
         ppl = [c for c in t.ppl if f"ppl:{c}" in faltan]
         rutas = [c for c in t.rutas if f"rutas:{c}" in faltan]
         if ppl:
@@ -529,7 +562,7 @@ def main():
             return False
         if not base_en_cache(x.modelo):
             libre = shutil.disk_usage(args.out if os.path.exists(args.out) else ".").free / 1e9
-            if libre < BASE_GB.get(x.modelo.rstrip("/").split("/")[-1], 20) + args.margen_disco:
+            if libre < BASE_GB.get(x.modelo.rstrip("/").split("/")[-1], 30) + args.margen_disco:
                 return False
         return True
 
