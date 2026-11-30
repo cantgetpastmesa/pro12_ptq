@@ -350,5 +350,25 @@ with tempfile.TemporaryDirectory() as d:
     chequear("comparaciones: el ruido de cada grupo con su propio lote",
              sorted(set(comp3.config)) == ["ruido (bf16, lote 1)", "ruido (bf16, lote 4)"], str(sorted(set(comp3.config))))
 
+    # ------------------------------------------------------------------ E8
+    titulo("E8  generation_config.max_new_tokens del modelo no pisa max_gen_toks de lm-eval")
+    import shutil
+    from transformers import GenerationConfig
+    mdir8 = os.path.join(d, "tiny8-OLMoE")
+    shutil.copytree(mdir, mdir8)
+    GenerationConfig(max_new_tokens=2048, do_sample=False).save_pretrained(mdir8)   # como Qwen3-Base
+    out8 = os.path.join(d, "gen8")
+    s = correr("evaluar.py", "--model", mdir8, "--evals", f"{g2}|2|", "--batch-size", "4", "--device", "cpu",
+               "--out", out8, "--include-path", tareas)
+    chequear("avisa que anuló max_new_tokens=2048", "max_new_tokens=2048 del modelo anulado" in s)
+    chequear("sin el aviso de transformers 'Both max_new_tokens'", "Both `max_new_tokens`" not in s)
+    nombre = G.eval_basename(g2, 2, 4, None)
+    nuevo = muestras(os.path.join(out8, "tiny8-OLMoE_bf16", nombre + "_samples.jsonl.gz"))
+    viejo = muestras(os.path.join(out, "tiny-OLMoE_bf16", nombre + "_samples.jsonl.gz"))
+    chequear("respuestas idénticas a las del modelo sin generation_config",
+             [x["resps"] for x in nuevo] == [x["resps"] for x in viejo], f"({len(nuevo)} ítems)")
+    j = json.load(open(os.path.join(out8, "tiny8-OLMoE_bf16", nombre + ".json")))
+    chequear("el .json registra el valor anulado", j.get("max_new_tokens_modelo_anulado") == 2048)
+
 print("\n" + ("TODO OK" if not fallos else "FALLOS:\n  " + "\n  ".join(fallos)))
 sys.exit(1 if fallos else 0)

@@ -374,9 +374,19 @@ def main():
     fijar_semillas(args.semilla)
     t0 = time.time()
     model, tok, out_dir, meta = cargar_configuracion(args)
+    # lm-eval limita lo que se genera con max_length = contexto + max_gen_toks (256 por defecto).
+    # Si el generation_config del modelo trae max_new_tokens (Qwen3-Base: 2048), transformers le
+    # da prioridad y un lote de MGSM en el que una respuesta no se detiene genera hasta 2048
+    # tokens (visto el 2026-11-29: 88 min de MGSM por configuración en Qwen3-4B). Se anula para que
+    # mande el límite de lm-eval, igual para todos los modelos.
+    gc = getattr(model, "generation_config", None)
+    max_new_modelo = getattr(gc, "max_new_tokens", None) if gc is not None else None
+    if max_new_modelo is not None:
+        print(f"generation_config.max_new_tokens={max_new_modelo} del modelo anulado: manda max_gen_toks de lm-eval")
+        gc.max_new_tokens = None
     extra = {"entorno": entorno(), "config": {k: meta.get(k) for k in ("model", "revision", "method", "bits",
                                                                        "group_size", "seed", "calib")},
-             "max_memory": args.max_memory, "semilla": args.semilla}
+             "max_memory": args.max_memory, "semilla": args.semilla, "max_new_tokens_modelo_anulado": max_new_modelo}
     print(f"cargado en {(time.time() - t0) / 60:.1f} min -> {out_dir} | {extra['entorno']['gpu']}")
     if hasattr(model, "hf_device_map"):
         devs = sorted({str(v) for v in model.hf_device_map.values()})

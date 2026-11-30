@@ -120,15 +120,20 @@ Los pasos y el hardware donde se corrieron. Los comandos se lanzan desde la raí
 | 2 | 30 cuantizaciones GPTQ (5 modelos × w8, w4 ×3 semillas, w3, w2) | `python src/cola.py --gpus 0,1,2,3` | ml-server03 |
 | 3 | Ítem D: GPTQ w4 de Qwen3-4B calibrada en C4-en y C4-es (3 semillas) | `bash scripts/cuantizar_D.sh c4-en` y `... c4-es` | ml-server03 |
 | 4 | Ítem E: ablaciones de precisión mixta | `bash scripts/ablaciones_E.sh <modelo>` | ml-server03 |
-| 5 | Pase de evaluación, 4 modelos pequeños (+ ítem D) | `python src/cola_eval.py --modelos ... --batch-size 4 --borrar --borrar-base` | L40 |
-| 6 | Pase de evaluación, Qwen3-30B-A3B | `python src/cola_eval.py --modelos Qwen/Qwen3-30B-A3B-Base --borrar --batch-size 2 --batch-ruido 1 --max-memory 0:28GiB,1:42GiB` | ml-server03 |
-| 7 | Traer los resultados a `resultados/eval/` y ejecutar el notebook 04 | ver `notebooks/03_evaluacion.ipynb`, sección 3.1 | — |
+| 5 | Pase de evaluación: Qwen3-4B, OLMoE, OLMo-2-1B (+ ítem D) | `python src/cola_eval.py --modelos ... --batch-size 2 --evals ... --borrar --borrar-base` (MGSM con lote 8: `"mgsm_native_cot_en,mgsm_native_cot_es\|8\|\|8"`) | L40 |
+| 6 | Pase de evaluación: OLMo-2-7B | el mismo comando, `--modelos allenai/OLMo-2-1124-7B`, en una GPU | ml-server03 (A40) |
+| 7 | Pase de evaluación: Qwen3-30B-A3B, en dos pasadas | `python src/cola_eval.py --modelos Qwen/Qwen3-30B-A3B-Base --batch-size 2 --batch-ruido 1 --max-memory 0:28GiB,1:42GiB` primero con Global-MMLU y Belebele, después solo con MGSM (`--sin-ppl --sin-rutas`) | ml-server03 (2 A40) |
+| 8 | Traer los resultados a `resultados/eval/` y ejecutar el notebook 04 | ver `notebooks/03_evaluacion.ipynb`, sección 3.1 | — |
 
 Los comandos completos (con las subidas desde el Mac, el ítem D y los planes B de memoria)
 están en el notebook 03, sección 3.1, y en `docs/plan_evaluacion_A-E.md`.
 
 Todas las configuraciones de un mismo modelo deben evaluarse en el **mismo tipo de GPU**: la
 numérica de bf16 cambia entre A40 y L40.
+
+MGSM genera como máximo 256 tokens (el `max_gen_toks` de lm-eval). Los Qwen3-Base traen
+`max_new_tokens=2048` en su `generation_config.json`, que transformers antepone a ese límite;
+`src/evaluar.py` lo anula (y lo registra en cada `.json` como `max_new_tokens_modelo_anulado`).
 
 ### Pesos
 

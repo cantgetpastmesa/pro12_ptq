@@ -179,12 +179,20 @@ mismo protocolo con `c4/multilingual/c4-es-validation.tfrecord-00000-of-00016`.
 
 - Respuesta en opción múltiple: la opción de mayor log-verosimilitud; en MGSM, extracción del
   número final **[DECIDIR: filtro `flexible-extract` (el del notebook 04) o `strict-match`]**.
+- MGSM se genera con decodificación voraz (*greedy decoding*), hasta 256 tokens nuevos (el
+  `max_gen_toks` por defecto de lm-eval) o hasta la secuencia de parada de la tarea
+  ("Question:" / "Pregunta:"). El `generation_config.json` de los Qwen3-Base trae
+  `max_new_tokens=2048`, que en transformers tiene prioridad sobre el límite de lm-eval;
+  `src/evaluar.py` lo anula para que todos los modelos generen con el mismo tope.
 - Se descartaron XNLI y PAWS-X: los modelos base de este tamaño quedan cerca del azar.
-- Controles numéricos: tamaño de lote fijo (4 en la L40; 2 en el 30B, por la memoria del log-softmax en fp32 sobre vocabularios de 100–152 mil tokens), log-softmax en fp32 (en bf16 los
-  log-verosimilitudes se redondean y aparecen empates), y todas las configuraciones de un
-  modelo en el mismo tipo de GPU (L40 para los cuatro pequeños; A40 para el 30B).
-- **Ruido de fondo**: la referencia bf16 se evalúa dos veces con lotes distintos; los *flips*
-  entre esas dos corridas son el piso numérico y se reportan junto a cada resultado.
+- Controles numéricos: tamaño de lote fijo en todos los modelos, 2 en opción múltiple (por la
+  memoria del log-softmax en fp32 sobre vocabularios de 100–152 mil tokens) y 8 en MGSM;
+  log-softmax en fp32 (en bf16 los log-verosimilitudes se redondean y aparecen empates), y
+  todas las configuraciones de un modelo en el mismo tipo de GPU (L40 para Qwen3-4B, OLMoE y
+  OLMo-2-1B; A40 para OLMo-2-7B y el 30B) **[CONFIRMAR al terminar las corridas]**.
+- **Ruido de fondo**: la referencia bf16 se evalúa dos veces con lotes distintos (1 en opción
+  múltiple y 4 en MGSM); los *flips* entre esas dos corridas son el piso numérico y se
+  reportan junto a cada resultado.
 
 **Métricas (comparación pareada por ítem contra bf16, `src/comparar.py`)**
 

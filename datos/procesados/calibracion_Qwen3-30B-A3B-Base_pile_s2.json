@@ -1,0 +1,40 @@
+{
+ "modelo": "Qwen3-30B-A3B-Base",
+ "calib": "pile",
+ "semilla": 2,
+ "n_secuencias": 128,
+ "seqlen": 2048,
+ "documentos": [
+  107569,
+  178350,
+  99985,
+  196615,
+  146199,
+  116008,
+  187150,
+  24405,
+  27969,
+  32129,
+  140713,
+  174954,
+  65746,
+  191285,
+  1550,
+  195761,
+  176586,
+  182392,
+  28761,
+  74686,
+  36244
+ ],
+ "huella_secuencias": "8cea9b5995eb517f",
+ "dominios": {
+  "Pile-CC": 8,
+  "USPTO Backgrounds": 3,
+  "OpenWebText2": 3,
+  "StackExchange": 3,
+  "PubMed Abstracts": 2,
+  "Wikipedia (en)": 1,
+  "PubMed Central": 1
+ }
+}
