@@ -254,7 +254,7 @@ def tabla_ppl_idioma(ppl_eval, carpeta, tablas=None):
     if rel.empty or not {"c4-en", "c4-es"} <= set(rel.corpus):
         return None
     rel = rel[(rel.metodo == "rtn") | ((rel.semilla == 0) & (rel.calib == "pile"))]
-    cab = ["Modelo & Configuración & C4 (en) & mC4 (es) & es $-$ en (pp)"]
+    cab = ["Modelo & Config. & C4 (en) & mC4 (es) & es$-$en (pp)"]
     filas, difs = [], []
     for m in [x for x in QWEN if x in set(rel.modelo)]:
         bloque = []
@@ -272,10 +272,22 @@ def tabla_ppl_idioma(ppl_eval, carpeta, tablas=None):
     return pd.DataFrame(difs)
 
 
-def tabla_calibracion(idi, carpeta):
-    """Ítem D: brecha es - en de Qwen3-4B GPTQ w4 por calibración (media ± d.e. sobre semillas)."""
+def ppl_calibracion(ppl_eval):
+    """Ítem D: aumento relativo de bpb (C4-en, mC4-es) de Qwen3-4B GPTQ w4 por calibración y semilla."""
+    rel = ppl_relativa(ppl_eval)
+    if rel.empty:
+        return rel
+    return rel[(rel.modelo == "Qwen3-4B-Base") & (rel.metodo == "gptq") & (rel.bits == 4)]
+
+
+def tabla_calibracion(idi, carpeta, ppl_eval=None):
+    """Ítem D: brecha es - en de Qwen3-4B GPTQ w4 por calibración (media ± d.e. sobre semillas).
+
+    Si hay perplejidades, añade el aumento relativo de bpb en C4 (en) y mC4 (es).
+    """
     if idi.empty:
         return None
+    pc = ppl_calibracion(ppl_eval) if ppl_eval is not None and not ppl_eval.empty else pd.DataFrame()
     d = idi[(idi.modelo == "Qwen3-4B-Base") & (idi.bits == 4) & ~idi.ruido]
     d = d.assign(b=d.benchmark.map(bench_de))
     d = d[d.b.isin(["global_mmlu", "belebele"])]
@@ -283,8 +295,16 @@ def tabla_calibracion(idi, carpeta):
     benches = [(k, t) for k, t in BENCH if k in set(d.b)]
     if d[d.metodo == "gptq"].calib.nunique() < 2:
         return None
-    cab = ["Calibración & $n$ & " + " & ".join(f"\\multicolumn{{2}}{{c}}{{{t}}}" for _, t in benches),
-           " & & " + " & ".join("$G_\\Delta$ & $G_F$" for _ in benches)]
+    con_ppl = not pc.empty
+    cab = ["Calibración & $n$ & " + " & ".join(f"\\multicolumn{{2}}{{c}}{{{t}}}" for _, t in benches)
+           + (" & \\multicolumn{2}{c}{Bits por byte}" if con_ppl else ""),
+           " & & " + " & ".join("$G_\\Delta$ & $G_F$" for _ in benches) + (" & en & es" if con_ppl else "")]
+
+    def ms_pct(x):
+        x = x.dropna()
+        if x.empty:
+            return "--"
+        return pct(x.mean(), 2, True) + ("" if len(x) < 2 else f" $\\pm$ {pp(x.std(), 2, False)}")
 
     def ms(x):
         x = x.dropna()
@@ -305,8 +325,19 @@ def tabla_calibracion(idi, carpeta):
                         "dif_acc": h.dif_delta_acc.mean(), "dif_acc_de": h.dif_delta_acc.std(),
                         "dif_flips": h.dif_flips.mean(), "dif_flips_de": h.dif_flips.std()})
         n = g.semilla.nunique() if clave != "rtn" else 1
+        if con_ppl:
+            if clave == "rtn":
+                celdas += ["--", "--"]
+            else:
+                h = pc[pc.calib == clave]
+                for corpus in ("c4-en", "c4-es"):
+                    x = h[h.corpus == corpus].rel
+                    celdas.append(ms_pct(x))
+                    res.append({"calib": clave, "bench": "ppl:" + corpus, "n": len(x), "dif_acc": x.mean(),
+                                "dif_acc_de": x.std(), "dif_flips": np.nan, "dif_flips_de": np.nan})
         filas.append([etiqueta, str(n)] + celdas)
-    escribir_tabla(carpeta, "tabla_calibracion", cab, filas, "@{}lc" + "rr" * len(benches) + "@{}")
+    escribir_tabla(carpeta, "tabla_calibracion", cab, filas,
+                   "@{}lc" + "rr" * len(benches) + ("rr" if con_ppl else "") + "@{}")
     return pd.DataFrame(res)
 
 
@@ -404,7 +435,8 @@ def horas_evaluacion(carpeta_eval):
     for f in sorted(glob.glob(os.path.join(str(carpeta_eval), "cola_eval_*.tsv"))):
         maq = os.path.basename(f)[len("cola_eval_"):-4]
         t = pd.read_csv(f, sep="\t", header=None, names=["inicio", "fin", "carpeta", "piezas", "estado", "minutos"])
-        t = t[t.estado == "ok"]
+        t = t[t.estado == "ok"].copy()          # descarta la cabecera y las corridas fallidas
+        t["minutos"] = pd.to_numeric(t.minutos, errors="coerce")
         gpus = np.where(t.carpeta.str.startswith("Qwen3-30B"), 2, 1)
         res[maq] = {"horas": t.minutos.sum() / 60, "gpu_horas": (t.minutos * gpus).sum() / 60}
     return res
@@ -576,6 +608,11 @@ def cifras(comp, idi, ppl_eval, rutas, tablas, carpeta_eval, difs_ppl, calib, ru
                               f"(Pile), {pp(g.loc['c4en', 'dif_acc'])} (C4 en) y {pp(g.loc['c4es', 'dif_acc'])} "
                               f"(mC4 es) puntos, con una desviación entre semillas de hasta "
                               f"{pp(g[['dif_acc_de']].max().iloc[0], 1, False)}")
+        g = calib[calib.bench.str.startswith("ppl:")].set_index(["calib", "bench"]).dif_acc
+        for cal in ("pile", "c4en", "c4es"):
+            for corpus in ("c4-en", "c4-es"):
+                if (cal, "ppl:" + corpus) in g.index:
+                    c[f"calibracion.ppl.{cal}.{corpus}"] = pct(g[(cal, "ppl:" + corpus)], 2, True)
         if frases:
             c["calibracion.texto"] = "Con GPTQ a 4 bits en Qwen3-4B, " + "; ".join(frases) + "."
 
@@ -658,7 +695,7 @@ def generar(salida, comp, idi, ppl_eval, rutas, tablas, figuras, carpeta_eval):
         ruido = tabla_ruido(comp, gen)
     if not idi.empty:
         tabla_idioma(idi, gen)
-        calib = tabla_calibracion(idi, gen)
+        calib = tabla_calibracion(idi, gen, ppl_eval)
     if not ppl_eval.empty:
         difs_ppl = tabla_ppl_idioma(ppl_eval, gen, tablas)
     if not rutas.empty:
