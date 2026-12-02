@@ -55,7 +55,8 @@ Belebele, MGSM), usando métricas por ítem (*flips*, KL, McNemar, IC bootstrap)
 │   ├── eval/                  pase de evaluación: una carpeta por configuración (ver abajo)
 │   ├── comparaciones/         salidas de comparar.py (las genera el notebook 04)
 │   ├── figuras/  tablas/      figuras (PNG + PDF) y tablas (CSV + LaTeX) del artículo
-├── docs/                      artículo (PDF), propuesta (Entrega 1), retroalimentación y grilla
+├── articulo/                  artículo en LaTeX (main.tex, main.pdf compilado, figuras/, generado/, estilo ACM)
+├── docs/                      propuesta (Entrega 1), retroalimentación del profesor y grilla experimental
 └── referencia/                código original de Martín y versiones anteriores (solo consulta)
 ```
 

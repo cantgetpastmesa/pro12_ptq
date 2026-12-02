@@ -11,3 +11,13 @@ resultados/eval/*/
 !resultados/eval/.gitkeep
 datos/procesados/*.jsonl.gz
 .DS_Store
+
+# LaTeX: archivos intermedios de compilación del artículo
+articulo/*.aux
+articulo/*.log
+articulo/*.out
+articulo/*.bbl
+articulo/*.blg
+articulo/*.fls
+articulo/*.fdb_latexmk
+articulo/*.synctex.gz

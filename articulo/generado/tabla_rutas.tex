@@ -1,0 +1,26 @@
+% generado por src/articulo.py; no editar a mano.
+\begin{tabular}{@{}llrr@{}}
+\toprule
+Modelo & Configuración & en & es \\
+\midrule
+\multirow{9}{*}{OLMoE} & RTN \wb{8}{128} & 7{,}9\,\% & -- \\
+ & RTN \wb{4}{64} & 38{,}3\,\% & -- \\
+ & RTN \wb{3}{64} & 62{,}2\,\% & -- \\
+ & RTN \wb{2}{32} & 89{,}5\,\% & -- \\
+ & GPTQ \wb{8}{128} & 7{,}2\,\% & -- \\
+ & GPTQ \wb{4}{64} & 32{,}2\,\% & -- \\
+ & GPTQ \wb{3}{64} & 54{,}6\,\% & -- \\
+ & GPTQ \wb{2}{32} & 82{,}7\,\% & -- \\
+ & Ruido (bf16, otro lote) & 6{,}0\,\% & -- \\
+\midrule
+\multirow{9}{*}{Qwen3-30B-A3B} & RTN \wb{8}{128} & 11{,}1\,\% & 16{,}8\,\% \\
+ & RTN \wb{4}{64} & 38{,}6\,\% & 48{,}7\,\% \\
+ & RTN \wb{3}{64} & 60{,}6\,\% & 68{,}7\,\% \\
+ & RTN \wb{2}{32} & 89{,}4\,\% & 91{,}9\,\% \\
+ & GPTQ \wb{8}{128} & 10{,}7\,\% & 16{,}5\,\% \\
+ & GPTQ \wb{4}{64} & 31{,}2\,\% & 42{,}9\,\% \\
+ & GPTQ \wb{3}{64} & 50{,}8\,\% & 63{,}1\,\% \\
+ & GPTQ \wb{2}{32} & 77{,}8\,\% & 86{,}6\,\% \\
+ & Ruido (bf16, otro lote) & 9{,}6\,\% & 15{,}0\,\% \\
+\bottomrule
+\end{tabular}

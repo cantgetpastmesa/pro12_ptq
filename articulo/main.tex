@@ -1,0 +1,883 @@
+\documentclass[sigconf,nonacm]{estilo/acmart}
+
+\usepackage[spanish,es-noshorthands,es-tabla]{babel}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{float}
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash}p{#1}}
+\usepackage{placeins} % \FloatBarrier
+
+
+
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\dbltopfraction}{0.9}
+\renewcommand{\bottomfraction}{0.7}
+\renewcommand{\textfraction}{0.1}
+\renewcommand{\floatpagefraction}{0.9}
+\renewcommand{\dblfloatpagefraction}{0.9}
+
+\setcounter{topnumber}{1}
+\setcounter{dbltopnumber}{1}
+\setcounter{bottomnumber}{1}
+\setcounter{totalnumber}{2}
+\AtBeginDocument{\raggedbottom}
+\setlength{\emergencystretch}{1.5em} % evita líneas que se salen del margen
+
+
+\newcommand{\pendiente}[1]{\textcolor{red}{[#1]}}
+
+
+\makeatletter
+\newcommand{\defcifra}[2]{\@namedef{cifra@#1}{#2}}
+\newcommand{\cifra}[1]{\@ifundefined{cifra@#1}{\pendiente{falta la cifra #1}}{\@nameuse{cifra@#1}}}
+\makeatother
+\newcommand{\wb}[2]{w#1g#2}
+\IfFileExists{generado/cifras.tex}{\input{generado/cifras.tex}}{}
+
+\newcommand{\ajustar}[1]{\sbox0{#1}\ifdim\wd0>\linewidth\resizebox{\linewidth}{!}{\usebox0}\else\usebox0\fi}
+
+
+\newcommand{\ind}[1]{\mathbf{1}\!\left[#1\right]}
+\newcommand{\KL}{D_{\mathrm{KL}}}
+\newcommand{\yhat}{\hat{y}}
+
+\begin{document}
+
+%% ---------------------------------------------------------------------
+%% Título y autores
+%% ---------------------------------------------------------------------
+\title{CUANTIZACIÓN POST-ENTRENAMIENTO EN LLMS DENSOS Y
+MIXTURE-OF-EXPERTS: EVALUACIÓN COMPARATIVA}
+
+%% Grupo PRO 12
+\author{Paola Catherine Jiménez Jaque}
+\affiliation{%
+  \institution{Universidad de los Andes}
+  \city{Bogotá}
+  \country{Colombia}}
+\email{p.jimenezj@uniandes.edu.co}
+
+\author{Gerónimo Marín Hurtado}
+\affiliation{%
+  \institution{Universidad de los Andes}
+  \city{Bogotá}
+  \country{Colombia}}
+\email{g.marin@uniandes.edu.co}
+
+\author{Felipe Andrés Mesa Niño}
+\affiliation{%
+  \institution{Universidad de los Andes}
+  \city{Bogotá}
+  \country{Colombia}}
+\email{f.mesan@uniandes.edu.co}
+
+\author{Martín Daniel Calderón Acosta}
+\affiliation{%
+  \institution{Universidad de los Andes}
+  \city{Bogotá}
+  \country{Colombia}}
+\email{m.calderona@uniandes.edu.co}
+
+\author{Juan Diego Sánchez}
+\affiliation{%
+  \institution{Universidad de los Andes}
+  \city{Bogotá}
+  \country{Colombia}}
+\email{jd.sanchez2@uniandes.edu.co}
+
+\renewcommand{\shortauthors}{Jiménez Jaque et al.}
+
+%% ---------------------------------------------------------------------
+%% 1. Resumen
+%% ---------------------------------------------------------------------
+\begin{abstract}
+% fuente del 3 %: resultados/ppl_rtn/*.jsonl (RTN w4g64, máximo +2,78 % en Qwen3-4B)
+La cuantización post-entrenamiento (PTQ) permite ejecutar modelos de lenguaje grandes con mucha menos memoria. Sin embargo, los modelos de mezcla de expertos (MoE) rara vez se comparan con un modelo denso equivalente bajo la misma cuantización, y los estudios fuera del inglés llegan a conclusiones dispares sobre si la cuantización afecta más a otros idiomas. En este trabajo se estudia cuánto se degradan los modelos al cuantizar sus pesos y si esa degradación depende de la arquitectura, de la tarea y del idioma. Para ello se cuantizan a 8, 4, 3 y 2 bits cinco modelos base, emparejados dentro de una misma familia para comparar arquitecturas densas y MoE, con RTN y GPTQ sobre la misma cuadrícula, y se evalúan en bits por byte y en tres benchmarks paralelos en inglés y español. Los resultados muestran que a 4 bits la pérdida es pequeña en la mayoría de las tareas, con un aumento de menos del 3\,\% en bits por byte, y que se vuelve significativa en la mayoría de los casos a 3 bits, donde GPTQ la reduce frente a RTN. El razonamiento matemático es la capacidad más frágil. Los MoE se degradan menos que sus pares densos en perplejidad, pero esa ventaja no se mantiene de forma consistente en los benchmarks. En Qwen3, el español se degrada más que el inglés en perplejidad, pero apenas en exactitud. Por último, como en estudios previos, la exactitud promedio oculta cambios en las respuestas individuales que superan el ruido numérico.
+\end{abstract}
+
+\keywords{cuantización post-entrenamiento, mezcla de expertos, GPTQ, evaluación multilingüe, modelos de lenguaje grandes, benchmark}
+\renewcommand{\keywordsname}{Palabras clave}
+
+\maketitle
+%% ---------------------------------------------------------------------
+%% 2. Introducción
+%% ---------------------------------------------------------------------
+\section{Introducción}
+\label{sec:introduccion}
+
+Los modelos de lenguaje grandes (LLM) abiertos necesitan mucha memoria. En precisión de 16 bits, cada mil millones de parámetros ocupan unos 2\,GB solo en pesos, y los cinco modelos de este estudio ocupan entre 3{,}0 y 61{,}1\,GB en bf16 (Tabla~\ref{tab:modelos}). La cuantización post-entrenamiento (PTQ) reduce los bits de cada peso sin reentrenar, por lo que es la forma de compresión más accesible para quien descarga un modelo abierto, a diferencia del entrenamiento consciente de la cuantización. Medir lo que se pierde es difícil por tres razones. Primero, la degradación no es lineal respecto a la reducción de bits, ya que es casi nula a 8 bits, tiene un punto eficiente cerca de 4 bits~\cite{dettmers2023kbit,kurtic2025bf16} y se vuelve apreciable a 3 bits y severa a 2~\cite{frantar2023gptq}. Segundo, un modelo cuantizado puede conservar el promedio y cambiar muchas respuestas individuales (\emph{flips})~\cite{dutta2024accuracy}, o perder primero capacidades como el razonamiento de varios pasos~\cite{li2024evaluating}, por lo que la exactitud agregada vista en benchmarks puede ocultar cambios. Tercero, el resultado depende de dos decisiones distintas, la granularidad de las escalas (por tensor, por canal o por grupos)~\cite{dettmers2022blockwise,dettmers2023kbit} y el algoritmo que elige el entero de cada peso~\cite{frantar2023gptq}, y las comparaciones entre algoritmos suelen hacerse en una sola granularidad.
+
+Las arquitecturas de mezcla de expertos (MoE) son cada vez más comunes entre los modelos abiertos~\cite{muennighoff2025olmoe,yang2025qwen3}, y ya existen métodos de PTQ diseñados para ellas~\cite{li2024moebench,fu2025eaquant}. Sin embargo, rara vez se comparan con un modelo denso equivalente bajo la misma cuantización. De hecho, el estudio más cercano usa modelos de traducción entrenados a medida y cuantiza solo las capas FFN~\cite{kim2023moqe}. Esa comparación importa porque un MoE tiene un enrutador y, aunque se suele dejar en alta precisión, cuantizar los pesos puede cambiar qué expertos procesan cada token~\cite{fu2025eaquant}.
+Algo parecido ocurre con el idioma. Los estudios que evalúan modelos cuantizados fuera del inglés llegan a conclusiones opuestas, puesto que unos encuentran que la cuantización daña más a otros idiomas y que las métricas automáticas subestiman ese daño~\cite{marchisio2024multilingual}, y otros no encuentran un efecto desproporcionado~\cite{borgersen2025kquant}. Tampoco hay acuerdo sobre si calibrar en el idioma de destino ayuda~\cite{chimoto2026calibrating,borgersen2025kquant}.
+
+En este trabajo se consideran los idiomas español e inglés y se usan benchmarks paralelos para aislar este efecto, porque contienen las mismas preguntas en ambos idiomas y la comparación puede hacerse ítem por ítem. En concreto, el trabajo responde cinco preguntas:
+\begin{enumerate}
+  \item ¿Cuántos bits pueden quitarse a los pesos antes de una degradación significativa, y qué configuración ahorra más memoria sin una pérdida importante?
+  \item ¿La degradación es uniforme entre tareas (conocimiento, comprensión lectora y razonamiento matemático generativo), o algunas capacidades se pierden primero aunque la exactitud global se mantenga?
+  \item ¿La sensibilidad difiere entre arquitecturas densas y MoE con parámetros activos o totales comparables?
+  \item ¿Cómo influye la granularidad de la cuantización, y depende del número de bits y de la arquitectura?
+  \item ¿La degradación es mayor en español que en inglés sobre las mismas preguntas, y el idioma de los datos de calibración de GPTQ cambia esa brecha?
+\end{enumerate}
+
+Para responderlas, este trabajo hace las siguientes contribuciones:
+\begin{itemize}
+  \item Una comparación controlada entre RTN y GPTQ, un método de PTQ que usa datos de calibración, en la que ambos métodos usan escalas y \emph{zero-points} idénticos en cada grupo, de modo que solo cambia qué entero se elige para cada peso y la diferencia mide el algoritmo y no la granularidad. Para lograrla se corrigieron seis problemas de Intel Neural Compressor~\cite{inc} que, entre otras cosas, cuantizaban el enrutador o dejaban sin cuantizar casi todo un MoE (Sección~\ref{sec:cuantizacion}).
+  \item Un diseño de modelos emparejados dentro de una misma familia que reduce la influencia del tamaño y de los datos de entrenamiento al comparar arquitecturas: OLMoE-1B-7B frente a OLMo-2 1B (número de parámetros activos similares) y OLMo-2 7B (número de parámetros totales similares), y Qwen3-30B-A3B frente a Qwen3-4B (número de parámetros activos similares), todos en su versión base.
+  \item Un barrido de granularidad (por tensor, por canal y por grupos de 128, 64 y 32 pesos) a 8, 4, 3 y 2 bits en los cinco modelos, con 90 configuraciones evaluadas en bits por byte.
+  \item Una evaluación por ítem y por idioma con tres benchmarks paralelos en inglés y en español (Global-MMLU~\cite{singh2024globalmmlu}, Belebele~\cite{bandarkar2024belebele} y MGSM~\cite{shi2023mgsm}), con flips, divergencia KL, pruebas de McNemar con corrección de Holm, intervalos bootstrap pareados y el ruido numérico de fondo medido explícitamente.
+  \item Análisis específicos de los MoE y del idioma: la tasa de cambio de expertos por capa, ablaciones de precisión mixta en OLMoE y Qwen3-30B-A3B (enrutador, expertos y atención), con OLMo-2 7B como referencia densa, y el efecto de calibrar GPTQ con texto en inglés o en español.
+\end{itemize}
+
+El resto del artículo se organiza así: la Sección~\ref{sec:relacionado} revisa el trabajo relacionado; la Sección~\ref{sec:datos} describe los datos; la Sección~\ref{sec:metodologia} presenta la metodología; la Sección~\ref{sec:resultados} reporta los resultados; la Sección~\ref{sec:discusion} los discute, y la Sección~\ref{sec:conclusiones} concluye.
+
+%% ---------------------------------------------------------------------
+%% 3. Trabajo relacionado
+%% ---------------------------------------------------------------------
+\section{Trabajo relacionado}
+\label{sec:relacionado}
+
+\subsection{Granularidad y algoritmo de cuantización}
+La cuantización post-entrenamiento (PTQ) decide con qué granularidad se calculan las constantes de normalización y con qué algoritmo se redondean los pesos. Respecto a la decisión de granularidad para el cálculo de constantes de normalización, Dettmers et al.~\cite{dettmers2022llmint8} mostraron que los LLM desarrollan dimensiones con valores atípicos de gran magnitud que dominan el rango de cuantización. En un trabajo posterior sobre los estados del optimizador, Dettmers et al.~\cite{dettmers2022blockwise} mostraron que dividir un tensor en bloques que se normalizan de forma independiente confina el efecto de un valor atípico a su propio bloque, y Dettmers y Zettlemoyer~\cite{dettmers2023kbit}, en más de 35\,000 experimentos con redondeo al entero más cercano (RTN), encontraron que 4 bits es la precisión más eficiente para un presupuesto de memoria fijo y que el tamaño de bloque es uno de los pocos factores que mejoran de forma consistente ese compromiso.
+
+Respecto al algoritmo de redondeo, los métodos de cuantización se dividen en los que cuantizan durante un reentrenamiento o ajuste fino y los post-entrenamiento, que comprimen un modelo ya entrenado en un solo paso, con pocos datos de calibración y pocas horas de cómputo~\cite{frantar2023gptq}. Dentro de la PTQ, los métodos más precisos, como AdaRound~\cite{nagel2020adaround}, BRECQ~\cite{li2021brecq} u OBQ~\cite{frantar2022obc}, optimizan el redondeo con datos de calibración, pero se desarrollaron para modelos de hasta unos 100 millones de parámetros y su costo crece demasiado para aplicarlos a LLM. Por eso, los trabajos sobre LLM, como ZeroQuant~\cite{yao2022zeroquant}, LLM.int8()~\cite{dettmers2022llmint8} y nuQmm~\cite{park2022nuqmm}, eligen con cuidado la granularidad, pero redondean cada peso al nivel más cercano para mantener tiempos de ejecución aceptables, y RTN quedó como el baseline de referencia de la PTQ a esta escala. GPTQ~\cite{frantar2023gptq} parte de OBQ y lo hace escalable, al cuantizar los pesos columna por columna y ajustar los que aún no se han cuantizado con información aproximada de segundo orden. Para lograrlo, usa el mismo orden de cuantización en todas las filas, actualiza por bloques y reformula el cálculo con una descomposición de Cholesky. Con estos cambios es más de tres órdenes de magnitud más rápido que OBQ y cuantiza un modelo de 175\,000 millones de parámetros en unas cuatro horas en una sola GPU. Sin embargo, en sus resultados principales GPTQ se compara con RTN solo con cuantización por fila, de modo que su ventaja se mide en un único punto de la cuadrícula de granularidades y no se sabe cuánto depende de ella. Además, el margen que un mejor algoritmo de redondeo gana sobre RTN tiene un límite cuando se reduce el número de bits.
+
+En el extremo de compresión, BitNet~\cite{wang2023bitnet,ma2024era} logra un desempeño competitivo con pesos binarios o ternarios, pero se entrena desde cero con esa restricción; en modelos entrenados en alta precisión, la PTQ ya produce pérdidas apreciables a 3 bits y severas a 2 bits~\cite{frantar2023gptq,zheng2025qwen3}.
+
+\subsection{Evaluación de modelos cuantizados más allá de la exactitud}
+Los estudios de evaluación a gran escala coinciden en que la cuantización a 8 bits es prácticamente sin pérdida y en que 4 bits solo de pesos conserva la mayor parte del desempeño. Kurtic et al.~\cite{kurtic2025bf16}, con más de 500\,000 evaluaciones sobre Llama-3.1, reportan que INT4 solo de pesos (GPTQ con recorte y grupos de 128) recupera en promedio el 99{,}4\,\% del desempeño original en el Open LLM Leaderboard~V1 (entre 96 y 99\,\% en el V2, más exigente), y atribuyen parte de las caídas mayores de trabajos previos a decisiones de configuración como la falta de ajuste de hiperparámetros, el recorte y los datos de calibración. Li et al.~\cite{li2024evaluating} cuantizan por separado pesos, activaciones y caché KV en once familias de modelos, y encuentran que las activaciones son el tensor más sensible y que el razonamiento multi-paso y la auto-calibración toleran peor la cuantización que otras capacidades. Para Qwen3, Zheng et al.~\cite{zheng2025qwen3} comparan cinco métodos de PTQ entre 1 y 8 bits y observan que el modelo se mantiene competitivo a precisiones moderadas, pero se degrada notablemente a precisiones ultrabajas. Todos estos trabajos resumen la degradación con promedios de exactitud. Dutta et al.~\cite{dutta2024accuracy} muestran que esa práctica subestima la degradación, puesto que con diferencias de exactitud de entre 0 y 2\,\% puede cambiar hasta el 13{,}6\,\% de las respuestas individuales (\emph{flips}). Reconocer los modelos con una tasa de flips elevada es relevante porque, en los modelos grandes, los que tienen más flips tienden a rendir peor en generación libre.
+
+
+\subsection{Cuantización de modelos de mezcla de expertos}
+En los modelos de mezcla de expertos (MoE), la cuantización interactúa con componentes que no existen en los densos. Kim et al.~\cite{kim2023moqe} encontraron, en Transformers de traducción automática, que las capas de expertos son mucho más robustas que las capas densas, donde a 2 bits y sin reentrenamiento, cuantizando solo las FFN (los expertos, en el MoE), el modelo denso pierde 42{,}96 puntos de BLEU frente a 1{,}82 del MoE, lo que atribuyen a que los pesos de los expertos tienen un rango más estrecho y menos valores atípicos que los de las capas densas. Li et al.~\cite{li2024moebench} construyen un benchmark de PTQ con GPTQ sobre Mixtral-8x7B y DeepSeek-MoE, y muestran que conviene asignar más precisión a la atención que a los expertos, a los primeros bloques, a los expertos compartidos y a los expertos que el enrutador activa con más frecuencia. Fu et al.~\cite{fu2025eaquant} documentan que el enrutador es frágil y su cuantización arriesgada, puesto que pequeñas perturbaciones en sus puntajes cambian qué expertos procesan cada token y, con ello, todo el cómputo posterior. Sus estrategias específicas para MoE, evaluadas entre otros en OLMoE, mejoran la exactitud promedio entre 1{,}15 y 13{,}81\,\% frente a los métodos genéricos en configuraciones extremas que cuantizan también las activaciones (de W4A4 a W2A4). De estos trabajos, solo el primero compara un MoE con un modelo denso, y lo hace con modelos de traducción entrenados a medida y cuantizando solo las FFN; los otros dos optimizan la asignación de precisión dentro del MoE. Hasta donde alcanza nuestra revisión de la literatura, no existe una comparación equivalente entre LLMs MoE abiertos de propósito general y modelos densos emparejados.
+
+
+\subsection{Degradación según el idioma y el tipo de tarea}
+La mayoría de los estudios de cuantización evalúan solo en inglés, y los que miran otros idiomas no coinciden. Marchisio et al.~\cite{marchisio2024multilingual}, al evaluar LLMs multilingües cuantizados con benchmarks automáticos, LLM-as-a-Judge y evaluación humana, encuentran que las métricas automáticas subestiman el daño (una caída promedio de 1{,}7\,\% en japonés en tareas automáticas corresponde a una caída de 16{,}0\,\% según evaluadores humanos), que los idiomas con escritura no latina son los más afectados y que las tareas exigentes, como el razonamiento matemático, se degradan más rápido. En cambio, Borgersen y Goodwin~\cite{borgersen2025kquant}, al cuantizar Llama~3.3 70B con matrices de importancia calculadas en inglés, noruego o malayalam, no encuentran que la cuantización perjudique desproporcionadamente el desempeño fuera del inglés, ni que el idioma de esas matrices cambie el resultado en las tareas. Chimoto et al.~\cite{chimoto2026calibrating}, por su parte, muestran que calibrar GPTQ con datos multilingües o en el idioma de destino reduce la perplejidad frente a calibrar solo en inglés. Junto con la mayor sensibilidad del razonamiento multi-paso observada por Li et al.~\cite{li2024evaluating}, esto indica que la degradación puede depender del idioma y del tipo de tarea. Además, los dos estudios sobre el idioma de calibración no son directamente comparables: uno mide perplejidad~\cite{chimoto2026calibrating} y el otro desempeño en tareas~\cite{borgersen2025kquant}, de modo que no se sabe si calibrar en el idioma de destino mejora una métrica sin mejorar la otra.
+
+\subsection{Posicionamiento de este trabajo}
+Este trabajo se diferencia de los anteriores en cuatro aspectos. Primero, compara la robustez a la PTQ entre arquitecturas densas y MoE con dos parejas de modelos base de una misma familia (OLMoE-1B-7B frente a OLMo-2 1B y 7B; Qwen3-30B-A3B frente a Qwen3-4B), cuantizando todas las capas lineales de los bloques transformer, de modo que se reduzca la influencia de la familia, el tamaño y los datos de entrenamiento en las diferencias observadas. Segundo, mide por separado el efecto de la granularidad (por tensor, por canal y por grupos, con RTN) y el del algoritmo, comparando RTN y GPTQ con escalas y \emph{zero-points} idénticos en cada grupo, de modo que solo cambia qué entero se elige para cada peso. Tercero, siguiendo a Dutta et al.~\cite{dutta2024accuracy} y a Fu et al.~\cite{fu2025eaquant}, complementa la exactitud y la perplejidad con métricas de distancia al modelo original (flips y divergencia KL) y, en los modelos MoE, con la tasa de tokens que cambian de expertos por capa. Cuarto, contrasta el efecto del idioma con el de la arquitectura y el del algoritmo sobre las mismas preguntas en inglés y en español, en tres benchmarks paralelos (uno de ellos generativo), y mide el efecto del idioma de calibración a la vez en perplejidad y en exactitud sobre los mismos modelos, las dos métricas en las que los trabajos previos llegan a conclusiones distintas~\cite{chimoto2026calibrating,borgersen2025kquant}.
+
+%% ---------------------------------------------------------------------
+%% 4. Datos
+%% ---------------------------------------------------------------------
+\section{Datos}
+\label{sec:datos}
+
+\subsection{Descripción}
+El estudio usa conjuntos públicos de Hugging Face para evaluar tareas, medir la perplejidad y calibrar GPTQ. Para evaluar se eligieron benchmarks con versiones paralelas en inglés y en español, de modo que la misma pregunta se compare entre idiomas, y que cubren tres tipos de tarea: conocimiento y comprensión lectora (opción múltiple) y razonamiento matemático (generativa). La Tabla~\ref{tab:datos} resume cada conjunto, el subconjunto usado y las métricas que se calculan sobre él.
+
+\begin{table*}[!t]
+\caption{Conjuntos usados, subconjunto evaluado y métricas que se calculan sobre cada uno. En C4 y en la calibración, $N$ es el número de ventanas o secuencias por su longitud en tokens. Las métricas se definen en la Sección~\ref{sec:metricas}.}
+\label{tab:datos}
+% fuente: datos/README.md y datos/procesados/estadisticas_benchmarks.csv
+% (notebooks/01_datos.ipynb); grupos de tareas en notebooks/03_evaluacion.ipynb, sección 3.1
+\small
+\begin{tabular}{@{}lP{2.9cm}lP{1.8cm}lcP{4.6cm}@{}}
+\toprule
+Conjunto & Uso & Idiomas & Partición & $N$ por idioma & $k$-shot & Métricas \\
+\midrule
+Global-MMLU & Conocimiento, opción múltiple (4), 57 materias & en, es & test (50 por materia) & 2\,850 & 5 & Exactitud; flips, AllFlips, KL sobre opciones; brecha es$-$en \\
+Belebele & Comprensión lectora, opción múltiple (4) & en, es & test & 900 & 5 & Ídem \\
+MGSM & Matemáticas, generativa con razonamiento & en, es & test & 250 & 8 & Exact match; flips, AllFlips; brecha es$-$en \\
+\midrule
+C4 / mC4 & Perplejidad (texto libre) & en / es & validación & $256\times2\,048$ & -- & Bits por byte; tasa de cambio de expertos \\
+Pile-val & Calibración de GPTQ & en & validación & $128\times2\,048$ & -- & -- \\
+C4 / mC4 & Calibración (idioma) & en / es & entrenamiento & $128\times2\,048$ & -- & -- \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\paragraph{Global-MMLU\@.}
+Global-MMLU~\cite{singh2024globalmmlu} es una traducción de MMLU~\cite{hendrycks2021mmlu} a 42 idiomas revisada por traductores profesionales y de la comunidad: preguntas de opción múltiple con cuatro alternativas en 57 materias, con licencia Apache~2.0. Se usan las configuraciones \texttt{en} y \texttt{es} de la partición \emph{test}, limitadas a las primeras 50 preguntas de cada materia (2\,850 por idioma) para contener el costo de evaluación; los ejemplos few-shot salen de la partición \emph{dev}.
+
+\paragraph{Belebele.}
+Belebele~\cite{bandarkar2024belebele} es un conjunto de comprensión lectora de opción múltiple (cuatro alternativas) paralelo en 122 variantes lingüísticas; cada pregunta se apoya en un pasaje corto de FLORES-200. Se usan las 900 preguntas de \texttt{eng\_Latn} y \texttt{spa\_Latn}, con licencia CC~BY-SA~4.0. Como no tiene partición \emph{dev}, los ejemplos few-shot se toman de los primeros ítems de la misma partición.
+
+\paragraph{MGSM\@.}
+MGSM~\cite{shi2023mgsm} es la traducción humana a diez idiomas de 250 problemas de GSM8K~\cite{cobbe2021gsm8k}: problemas de matemáticas de primaria que requieren razonamiento de varios pasos y cuya respuesta final es numérica. Se usan las 250 preguntas de la partición \emph{test} en \texttt{en} y \texttt{es} (licencia CC~BY-SA~4.0); los 8 ejemplos few-shot, con su razonamiento escrito en el idioma de la pregunta, salen de la partición \emph{train}. Es la única tarea generativa del estudio y se incluye porque el razonamiento de varios pasos es de las capacidades que primero se degradan con la cuantización~\cite{li2024evaluating,marchisio2024multilingual}.
+
+\paragraph{C4 y mC4.}
+La perplejidad se mide sobre texto libre de C4~\cite{raffel2020c4}: los primeros 3\,000 documentos del primer fragmento de validación en inglés, unidos con espacios. En español se aplica el mismo protocolo a mC4~\cite{xue2021mt5}, la versión multilingüe del mismo proyecto. Ambos tienen licencia ODC-BY~1.0.
+
+\paragraph{Datos de calibración.}
+GPTQ se calibra con 128 secuencias de 2\,048 tokens de la validación de The Pile~\cite{gao2020pile}; la semilla (0, 1 o 2) escoge las secuencias. Para medir el efecto del idioma de calibración (Sección~\ref{sec:configuracion}) se usan además 128 secuencias de la partición de entrenamiento de C4 en inglés o de mC4 en español. The Pile mezcla fuentes con licencias distintas y la versión usada no declara licencia, por lo que no se redistribuye: se guardan solo los índices de los documentos usados y la huella SHA-256 de cada secuencia.
+
+\subsection{Estadísticas}
+% fuente: datos/procesados/estadisticas_benchmarks.csv y estadisticas_c4.csv (notebooks/01_datos.ipynb)
+Las versiones en inglés y en español de cada benchmark tienen el mismo número de ítems (2\,850, 900 y 250), así que todas las comparaciones entre idiomas son pareadas. Con 50 preguntas por materia, el subconjunto de Global-MMLU queda balanceado entre materias. Las 900 preguntas de Belebele se reparten en 488 pasajes, de modo que las preguntas que comparten pasaje no son del todo independientes. En las dos tareas de opción múltiple, el azar fija una línea base de 25\,\% de exactitud, y la respuesta correcta se reparte casi uniformemente entre las cuatro alternativas: entre 23{,}8 y 26{,}3\,\% en Global-MMLU y entre 21{,}9 y 27{,}9\,\% en Belebele, de modo que elegir siempre la misma letra no supera el azar por más de 3 puntos.
+% fuente: notebooks/01_datos.ipynb, celdas 10 y 12 (distribución de la respuesta correcta)
+
+Una diferencia importante entre idiomas, tanto para el costo como para las métricas, es la fragmentación del tokenizador (Tabla~\ref{tab:tokens}). Con los tres tokenizadores, una palabra en español se divide en más tokens que en inglés: en Global-MMLU, de 1{,}37 a 1{,}71 tokens por palabra con el de Qwen3 y de 1{,}38 a 1{,}93 con el de OLMoE. Por eso una pregunta en español es más larga en tokens (Figura~\ref{fig:longitud}: con el tokenizador de Qwen3, la mediana en Global-MMLU es de 91 tokens frente a 67, y con el de OLMoE el mismo contenido es en español entre 1{,}47 y 1{,}60 veces más largo), y la perplejidad por token no es comparable entre idiomas ni entre tokenizadores: se reporta en bits por byte (Sección~\ref{sec:metricas}). Los 3\,000 documentos de C4 alcanzan para las 256 ventanas de 2\,048 tokens con los tres tokenizadores (entre 644 y 667 ventanas disponibles en inglés y entre 1\,537 y 1\,733 en español).
+
+\begin{table}[!htb]
+\caption{Fragmentación de cada tokenizador en inglés y en español (en\,/\,es): tokens por palabra en los benchmarks y bytes por token en C4. OLMo-2 1B y 7B comparten tokenizador, igual que los dos Qwen3.}
+\label{tab:tokens}
+% fuente: datos/procesados/estadisticas_benchmarks.csv (tokens_por_palabra)
+% y estadisticas_c4.csv (bytes_por_token)
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Conjunto & OLMo-2 & OLMoE & Qwen3 \\
+\midrule
+Global-MMLU & 1{,}35\,/\,1{,}70 & 1{,}38\,/\,1{,}93 & 1{,}37\,/\,1{,}71 \\
+Belebele & 1{,}28\,/\,1{,}66 & 1{,}32\,/\,1{,}87 & 1{,}30\,/\,1{,}66 \\
+MGSM & 1{,}25\,/\,1{,}62 & 1{,}22\,/\,1{,}78 & 1{,}30\,/\,1{,}66 \\
+\midrule
+C4 & 4{,}69\,/\,3{,}58 & 4{,}52\,/\,3{,}18 & 4{,}62\,/\,3{,}48 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=\linewidth]{figuras/datos_mediana_tokens.pdf}
+\Description{Tres paneles, uno por benchmark, con la mediana de tokens por ítem en inglés y en español para cada tokenizador, unidas por una barra, y el cociente español/inglés al lado.}
+\caption{Mediana de tokens por ítem (sin ejemplos few-shot) en inglés y en español, por benchmark y tokenizador. El número junto a cada par es el cociente español/inglés.}
+\label{fig:longitud}
+% fuente: datos/procesados/estadisticas_benchmarks.csv (tokens_mediana), notebooks/01_datos.ipynb
+\end{figure}
+
+\subsection{Preprocesamiento}
+Los benchmarks se evalúan con la versión 0.4.13 de
+lm-evaluation-harness~\cite{gao2024harness} y sus tareas estándar para cada benchmark (en MGSM, la variante con razonamiento escrito en el idioma de la pregunta), de modo que las plantillas de prompt y la selección de ejemplos few-shot son las del harness, con semillas fijas. En opción múltiple, cada alternativa se puntúa por su log-verosimilitud condicionada al prompt, sin generación, y la predicción es la alternativa de mayor log-verosimilitud. El log-softmax se calcula en fp32: en bf16 las log-verosimilitudes se redondean y aparecen empates entre alternativas. En MGSM se genera con decodificación voraz hasta 256 tokens nuevos o hasta la secuencia de parada (\texttt{Question:} o \texttt{Pregunta:}), y la respuesta se extrae con el filtro \texttt{flexible-\allowbreak{}extract} del harness, que toma el último número de la salida. Los Qwen3-Base traen en su configuración de generación un tope de 2\,048 tokens que tendría prioridad sobre el del harness; se anula para que todos los modelos generen con el mismo tope.
+
+Las versiones en inglés y en español de cada benchmark se emparejan por el identificador del ítem; todos los ítems tienen su par. Antes de comparar dos corridas se verifica, ítem por ítem, que el prompt sea idéntico, y una huella SHA-256 de cada texto de evaluación permite comprobar que las dos máquinas usan los mismos datos. Para la perplejidad, el texto de C4 se tokeniza completo y se divide en 256 ventanas sin solape de 2\,048 tokens, el protocolo de GPTQ~\cite{frantar2023gptq}.
+
+%% ---------------------------------------------------------------------
+%% 5. Metodología
+%% ---------------------------------------------------------------------
+\section{Metodología}
+\label{sec:metodologia}
+
+\subsection{Baseline}
+La referencia de cada configuración cuantizada es el mismo modelo en bf16, sin cuantizar, evaluado con el mismo protocolo, en el mismo tipo de GPU y con el mismo tamaño de lote. Todas las métricas de distancia se calculan contra esa referencia, y su piso de ruido es una segunda evaluación del modelo bf16 con otro tamaño de lote (Sección~\ref{sec:metricas}). A su vez, RTN, que no usa datos, es el control de GPTQ: como los dos métodos usan escalas y \emph{zero-points} idénticos (Sección~\ref{sec:cuantizacion}), la diferencia entre ellos mide solo el algoritmo.
+
+\subsection{Modelos y arquitectura}
+Se usan cinco modelos base, sin ajuste de instrucciones, para no confundir el efecto de la cuantización con el de las plantillas de chat (Tabla~\ref{tab:modelos}). Forman dos parejas dentro de una misma familia: OLMoE-1B-7B~\cite{muennighoff2025olmoe} frente a OLMo-2 1B, con un número similar de parámetros activos, y frente a OLMo-2 7B~\cite{olmo2024olmo2}, con un número similar de parámetros totales; y Qwen3-30B-A3B frente a Qwen3-4B~\cite{yang2025qwen3}, con un número similar de parámetros activos. No existe un Qwen3 denso base de unos 30\,B comparable en parámetros totales. Los dos Qwen3 comparten tokenizador, pero OLMoE usa uno distinto al de OLMo-2, otra razón para medir la perplejidad en bits por byte. OLMo se entrenó casi solo en inglés, por lo que el análisis por idioma se centra en Qwen3. Cada modelo se fija al commit de Hugging Face registrado en los metadatos de cada corrida.
+
+Las dos arquitecturas difieren en la forma de sus pesos: los de los expertos tienen colas más ligeras (curtosis en exceso media de 0{,}47 y máx$|w|/\sigma$ de 12--13) que las MLP de los modelos densos (1{,}1--2{,}4 y 28--34), mientras que los enrutadores tienen curtosis muy alta (34 en OLMoE y 74 en Qwen3-30B-A3B).
+% fuente: resultados/tablas/arquitectura_y_pesos.csv
+
+\begin{table}[!htb]
+\caption{Modelos evaluados, todos en su versión base (\texttt{OLMoE-1B-7B-0125}, \texttt{OLMo-2-0425-1B}, \texttt{OLMo-2-1124-7B}, \texttt{Qwen3-30B-A3B-Base} y \texttt{Qwen3-4B-Base}). Los dos MoE eligen 8 expertos por token.}
+\label{tab:modelos}
+% fuente: resultados/tablas/arquitectura_y_pesos.csv y src/analisis.py (MODELOS)
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}llrr@{}}
+\toprule
+Modelo & Tipo & Totales / activos & bf16 (GB) \\
+\midrule
+OLMoE-1B-7B & MoE, 64 exp. & 6{,}9\,B / 1{,}3\,B & 13{,}8 \\
+OLMo-2 1B & Denso & 1{,}5\,B & 3{,}0 \\
+OLMo-2 7B & Denso & 7{,}3\,B & 14{,}6 \\
+\midrule
+Qwen3-30B-A3B & MoE, 128 exp. & 30{,}5\,B / 3{,}3\,B & 61{,}1 \\
+Qwen3-4B & Denso & 4{,}0\,B & 8{,}0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Cuantización}
+\label{sec:cuantizacion}
+Se cuantizan solo los pesos (W$b$A16, $b\in\{8,4,3,2\}$) de todas las capas lineales de los bloques transformer: atención, MLP y expertos. Las activaciones quedan en bf16, igual que el enrutador, el \texttt{lm\_head} y los embeddings. Los dos métodos usan el cuantizador asimétrico min-max por grupos de GPTQ~\cite{frantar2023gptq}, sin búsqueda de recorte. Para un grupo de $g$ pesos consecutivos de una fila,
+\begin{equation}
+\begin{aligned}
+s &= \frac{\max(w_{\max},0)-\min(w_{\min},0)}{2^b-1},\\
+z &= \operatorname{round}\!\left(\frac{-\min(w_{\min},0)}{s}\right),\\
+\hat{w} &= s\left(\operatorname{clamp}\!\big(\operatorname{round}(w/s)+z,\,0,\,2^b-1\big)-z\right),
+\end{aligned}
+\label{eq:cuantizador}
+\end{equation}
+con $g=128$ a 8 bits, $g=64$ a 4 y 3 bits y $g=32$ a 2 bits. Con una escala fp16 y un \emph{zero-point} uint8 por grupo, el formato en que se guardan los modelos, los bits efectivos por peso son $b+24/g$: 8{,}19, 4{,}375, 3{,}375 y 2{,}75. Se cuantiza en fp32 y se evalúa en bf16.
+
+\paragraph{RTN\@.} Aplica la ecuación~\eqref{eq:cuantizador} a cada grupo sin usar datos. Se implementa como cuantización simulada (cuantizar y descuantizar a bf16), que reproduce la numérica de un kernel W$b$A16 que descuantiza antes de multiplicar.
+
+\paragraph{GPTQ\@.} Cuantiza columna por columna y compensa el error de cada columna en las restantes con la inversa de la Hessiana $H=2XX^\top$, estimada con los datos de calibración \cite{frantar2023gptq}. Se usa con amortiguación de 0{,}01, sin reordenamiento de columnas (\emph{act-order}) y con un solo bloque por capa, dos decisiones que mantienen la cuadrícula de RTN: el reordenamiento cambiaría qué pesos forman cada grupo, y con el bloque de 2\,048 por defecto las escalas de las capas con más de 2\,048 entradas se calcularían sobre pesos ya actualizados. Así, las escalas y los \emph{zero-points} son idénticos a los de RTN y GPTQ solo cambia qué entero se elige en cada posición. Se implementa con Intel Neural Compressor~\cite{inc} 3.10, con seis correcciones verificadas con pruebas en CPU; entre ellas, sin corregir, INC cuantizaba el enrutador, en un MoE solo cuantizaba los expertos de la última capa y dejaba en ceros los expertos que no reciben tokens de calibración. Se comprobó que las escalas y los \emph{zero-points} de GPTQ y RTN coinciden en todas las capas, que el enrutador queda intacto y que todos los expertos se cuantizan.
+
+\subsection{Métricas de evaluación}
+\label{sec:metricas}
+Siguiendo a Dutta et al.~\cite{dutta2024accuracy}, las métricas principales del estudio son las de \emph{distancia} entre el modelo cuantizado y su referencia en bf16; las de \emph{capacidad} dan contexto. Todas se calculan por ítem, pareando cada configuración con su referencia.
+
+\paragraph{Notación.}
+$b$ denota la referencia en bf16, $q$ el modelo cuantizado y $b'$ una segunda corrida de la referencia con otro tamaño de lote. Para el ítem $i=1,\dots,N$, $\yhat_i$ es la predicción, $y_i$ la respuesta correcta y $c_i=\ind{\yhat_i=y_i}$. En opción múltiple, $\ell_{ik}$ es la log-verosimilitud de la alternativa $k$ y $p_i(k)=\exp(\ell_{ik})/\sum_j\exp(\ell_{ij})$ la distribución sobre las alternativas.
+
+\paragraph{Capacidad.}
+Se usa la exactitud, $\frac{1}{N}\sum_i c_i$, en Global-MMLU y Belebele, y el exact match de la respuesta extraída en MGSM. Para cada métrica $M$ se reporta el cambio $\Delta=M_q-M_b$ y, en los contrastes de idioma, la retención $M_q/M_b$, que permite comparar idiomas con referencias distintas. Sobre C4 se reportan los bits por byte,
+\begin{equation}
+\mathrm{bpb} = \frac{-\sum_t \log p(x_t\mid x_{<t})}{\ln 2\cdot \mathrm{bytes}},
+\label{eq:bpb}
+\end{equation}
+donde la suma recorre todos los tokens de las 256 ventanas y $\mathrm{bytes}$ es el número de bytes UTF-8 del texto. A diferencia de la perplejidad por token, el bpb es comparable entre tokenizadores e idiomas. Se reportan su cambio relativo frente a bf16 y el cociente de perplejidades con su intervalo de confianza.
+
+\paragraph{Distancia sobre benchmarks.}
+La tasa de flips cuenta las respuestas que cambian de correctas a incorrectas o viceversa, y se descompone en sus dos direcciones:
+\begin{equation}
+F = \frac{1}{N}\sum_i \ind{c_{b,i}\neq c_{q,i}} = F_{\downarrow} + F_{\uparrow},
+\label{eq:flips}
+\end{equation}
+donde $F_{\downarrow}$ cuenta los casos con $c_{b,i}=1$, $c_{q,i}=0$ y $F_{\uparrow}$ los casos con $c_{b,i}=0$, $c_{q,i}=1$. Como el cambio de exactitud es $\Delta=F_{\uparrow}-F_{\downarrow}$, $F$ puede ser alta aunque $\Delta\approx0$. AllFlips, $\frac{1}{N}\sum_i\ind{\yhat_{b,i}\neq\yhat_{q,i}}$, cuenta además los cambios de una respuesta incorrecta a otra incorrecta; en MGSM cuenta los ítems cuya respuesta extraída cambia. En opción múltiple, la divergencia sobre las alternativas es
+\begin{equation}
+\mathrm{KL}_{\mathrm{op}} = \frac{1}{N}\sum_i\sum_k p_{b,i}(k)\log\frac{p_{b,i}(k)}{p_{q,i}(k)},
+\label{eq:kl-opciones}
+\end{equation}
+en nats, de la que se reportan la media y la mediana. MGSM no tiene una distribución sobre alternativas, así que en él se reportan solo la exactitud y los flips.
+
+\paragraph{Tasa de cambio de expertos.}
+En los modelos MoE, cuantizar los pesos cambia las activaciones que llegan al enrutador (que queda en bf16) y puede cambiar qué expertos procesan cada token. Sobre un conjunto fijo de 32\,768 tokens de C4 (16 ventanas de 2\,048), para cada capa $l$ se mide la fracción de tokens cuyo conjunto top-$k$ de expertos cambia frente a bf16,
+\begin{equation}
+R_l = \frac{1}{T}\sum_{t=1}^{T}\ind{\mathcal{E}^{b}_{l}(x_t)\neq\mathcal{E}^{q}_{l}(x_t)},
+\label{eq:rutas}
+\end{equation}
+donde $\mathcal{E}_l(x_t)$ es el conjunto de expertos elegidos para el token $t$ en la capa $l$. Se reportan también el cambio del experto principal (top-1) y el índice de Jaccard medio entre los conjuntos, por capa y promediados sobre capas.
+
+\paragraph{Contrastes de idioma.}
+Para una métrica $D$ calculada sobre ítems paralelos, la brecha de idioma se define como:
+\[
+G_D = D_{\text{es}} - D_{\text{en}}.
+\]
+
+Para la tasa de flips y la divergencia KL, \(G_D > 0\) indica que la cuantización aleja más al modelo de su referencia en español. Para el cambio de exactitud y la retención, el signo se invierte: dado que \(\Delta\) es negativo cuando el modelo pierde rendimiento, \(G_{\Delta} < 0\) indica que el español pierde más. Como las preguntas son las mismas en los dos idiomas, el bootstrap remuestrea la misma pregunta en ambos, y el intervalo de $G_D$ descuenta la dificultad propia de cada pregunta.
+
+\paragraph{Inferencia estadística y validez.}
+Cada número se reporta con un intervalo de confianza del 95\,\% por bootstrap pareado~\cite{efron1979bootstrap}, con semilla 0, que remuestrea con los mismos índices en $b$ y en $q$: ítems en los benchmarks ($B=10\,000$ réplicas) y ventanas en la perplejidad ($B=2\,000$). El cambio neto de exactitud se prueba con la prueba de McNemar~\cite{mcnemar1947} exacta, una prueba binomial bilateral sobre los $n=n_{10}+n_{01}$ ítems discordantes:
+\begin{equation}
+p = \min\!\Big(1,\; 2\sum_{j=0}^{\min(n_{10},n_{01})}\binom{n}{j}2^{-n}\Big).
+\label{eq:mcnemar}
+\end{equation}
+Esta prueba no evalúa los flips, solo su balance. La corrección de Holm~\cite{holm1979} se aplica por modelo y benchmark, sobre todas sus pruebas de McNemar (todas las configuraciones, en los dos idiomas, incluida la repetición de bf16). Para separar el efecto de la cuantización del no-determinismo numérico se reporta junto a cada resultado el ruido de fondo, $D(b,b')$: los flips entre dos evaluaciones de bf16 con distinto tamaño de lote. Para medir la estabilidad frente a los datos de calibración se reporta la desviación estándar de $D(b,q_s)$ sobre las $S=3$ semillas de GPTQ a 4 bits.
+
+
+Una tasa de flips supera el ruido de fondo cuando el límite inferior de su intervalo de confianza (IC) del 95\,\% es mayor que el límite superior del IC de los flips entre las dos corridas de bf16 del mismo modelo, benchmark e idioma:
+\[
+\operatorname{LI}(IC_{95\%}^{\text{flips}})
+>
+\operatorname{LS}(IC_{95\%}^{\text{bf16}})
+\]
+
+\subsection{Configuración experimental}
+\label{sec:configuracion}
+La Tabla~\ref{tab:grilla} resume la grilla. Por modelo se corren dos experimentos principales, con propósitos distintos, y dos análisis adicionales.
+
+
+\begin{table}[!htb]
+\caption{Grilla de cuantización y protocolo. Todas las configuraciones son W$b$A16, con el enrutador, el \texttt{lm\_head} y los embeddings en bf16.}
+\label{tab:grilla}
+% fuente: src/inc_rtn_gptq.py, scripts/run_grid.sh, src/analisis.py (bits_efectivos), src/comparar.py
+\small
+\begin{tabular}{@{}P{2.4cm}P{5.3cm}@{}}
+\toprule
+Parámetro & Valor \\
+\midrule
+Bits $b$ & 8, 4, 3, 2 \\
+Tamaño de grupo $g$ & 128 (8 bits), 64 (4 y 3 bits), 32 (2 bits) \\
+Bits efectivos ($b+24/g$) & 8{,}19, 4{,}375, 3{,}375, 2{,}75 \\
+Cuantizador & Asimétrico min-max por grupo, sin recorte \\
+Métodos & RTN y GPTQ con escalas y \emph{zero-points} idénticos \\
+GPTQ & Sin \emph{act-order}, amortiguación 0{,}01, un bloque por capa \\
+Calibración & The Pile (validación), $128\times2\,048$ tokens \\
+Semillas de calibración & 3 a 4 bits (0, 1, 2); 1 en el resto \\
+Granularidad (grilla RTN) & Por tensor, por canal, grupos de 128, 64 y 32 \\
+Configuraciones por modelo & 18 en la grilla RTN; 12 en el pase de evaluación (11 en MGSM para Qwen3-30B-A3B) \\
+Lote & 2 en opción múltiple, 8 en MGSM \\
+Bootstrap & IC del 95\,\%, semilla 0; $B=10\,000$ (ítems), $B=2\,000$ (ventanas de C4) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}[!ht]
+\centering
+\includegraphics[width=0.8\textwidth]{figuras/computo.pdf}
+\Description{Barras horizontales apiladas, una por modelo, con las GPU-horas de cada etapa: grilla RTN y ablaciones, cuantización GPTQ, evaluación en L40, evaluación en A40 y corridas interrumpidas. Qwen3-30B-A3B concentra la mayor parte del cómputo.}
+\caption{GPU-horas medidas por modelo y etapa (total: \cifra{costo.total}). Las corridas que usan dos GPUs cuentan doble; no se incluyen las seis cuantizaciones del experimento de idioma de calibración, que no quedaron registradas.}
+\label{fig:computo}
+% fuente: src/articulo.py (computo), resultados/ppl_rtn/*.jsonl, resultados/cuantizacion/cola_gptq.tsv,
+% resultados/eval/cola_eval_*.tsv; la misma información en tabla: generado/tabla_computo.tex
+\end{figure*}
+
+\paragraph{Grilla de granularidad (RTN, perplejidad).} Para medir el efecto de la granularidad con el algoritmo fijo, cada modelo se evalúa en C4 en inglés en 18 configuraciones RTN: bf16; $\{8,4,3,2\}$ bits $\times$ \{por tensor, por canal de salida, grupos de 128\}; las celdas w4g64, w3g64 y w2g32 de la grilla principal, y grupos de 32 a 4 y 3 bits (90 configuraciones en total). Las celdas de la grilla principal producen los mismos enteros que la RTN guardada con INC, lo que sirve además de verificación cruzada del pipeline.
+
+\paragraph{Pase de evaluación (benchmarks).} Cada modelo se evalúa en los tres benchmarks y en los dos idiomas en 12 configuraciones: bf16; RTN w8g128, w4g64, w3g64 y w2g32; GPTQ en las mismas cuatro celdas, con tres semillas de calibración a 4 bits (30 cuantizaciones GPTQ en total), y la repetición de bf16 para el ruido de fondo. En el mismo pase se mide la perplejidad en C4 en inglés de las configuraciones GPTQ (las de bf16 y RTN salen de la grilla de granularidad, con el mismo texto y las mismas ventanas), la perplejidad en mC4 en español de todas las configuraciones de los dos Qwen3, y la tasa de cambio de expertos de los dos MoE (en C4 en inglés y, en Qwen3-30B-A3B, también en español). Qwen3-30B-A3B se evaluó en las 12 configuraciones en Global-MMLU y Belebele; en MGSM, por costo, se omitió la semilla 2 de GPTQ a 4 bits (11 de las 12 configuraciones).
+% fuente: resultados/eval/cola_eval_A40.tsv y resultados/tablas/p1_exactitud_por_config.csv
+
+\paragraph{Idioma de calibración.} Qwen3-4B se cuantiza además con GPTQ w4g64 calibrada en C4 en inglés o en mC4 en español, con tres semillas cada una (6 cuantizaciones), y se evalúa en Global-MMLU, Belebele y la perplejidad en ambos idiomas. Se compara la brecha español$-$inglés entre calibraciones con la dispersión entre semillas; RTN, que no usa datos, es el control, y la comparación entre The Pile y C4 en inglés mide además el efecto del dominio de calibración.
+
+
+\paragraph{Ablaciones de precisión mixta en los MoE.} Con RTN w4g64 y w3g64 y la perplejidad en C4 en inglés se compara cuantizar todo frente a cuantizar también el enrutador, solo los expertos (atención en bf16) o solo la atención, en OLMoE y en Qwen3-30B-A3B; en OLMo-2 7B, como referencia densa, solo la MLP frente a solo la atención.
+
+\paragraph{Protocolo y cómputo.} El tamaño de lote es fijo: 2 en opción múltiple y 8 en MGSM; la repetición de bf16 usa la mitad (1 y 4). El harness corre con semillas fijas (0 para Python y 1234 para NumPy, PyTorch y la selección de few-shot). Todas las configuraciones de un modelo se evalúan en el mismo tipo de GPU, porque la numérica de bf16 puede cambiar entre GPUs: una NVIDIA L40 (48\,GB) para Qwen3-4B, OLMoE, OLMo-2 1B y el experimento de idioma de calibración, y NVIDIA A40 (46\,GB) en un servidor con 4 GPUs y 251\,GB de RAM para OLMo-2 7B y, repartido en dos GPUs, Qwen3-30B-A3B. Como comprobación, el bpb de bf16 medido en el pase de evaluación coincide hasta el quinto decimal con el de la grilla RTN en los cinco modelos. La grilla RTN, las cuantizaciones GPTQ y las ablaciones corrieron en las A40. El software es Python 3.12, PyTorch 2.14.1 (CUDA 12.6), transformers 4.57.6 (menor que 5, porque en la versión 5 los expertos son tensores fusionados que la cuantización se saltaría), INC 3.10 y lm-evaluation-harness 0.4.13. El costo medido fue de \cifra{costo.total} GPU-horas en total (Figura~\ref{fig:computo}): 6{,}7 para la grilla RTN y las ablaciones, 30{,}1 GPU-horas de A40 para las 30 cuantizaciones GPTQ (unas 3{,}4 horas y 125--130\,GB de RAM de CPU por corrida del 30B), \cifra{costo.evaluacion} para la evaluación y \cifra{costo.descartado} en corridas interrumpidas. La evaluación concentra el \cifra{costo.eval.pct} del total, y Qwen3-30B-A3B, cuyas corridas de evaluación usan dos GPUs, el \cifra{costo.30b.pct}. Los checkpoints GPTQ se publican en Hugging Face, un repositorio por modelo base (\url{https://huggingface.co/cantgetpastmesa}).
+% fuente: README.md (hardware y tiempos), requirements.txt,
+% resultados/tablas/comprobacion_hardware.csv, resultados/eval/cola_eval_*.tsv,
+% resultados/articulo/generado/cifras.tex (costo.*)
+
+
+%% ---------------------------------------------------------------------
+%% 6. Resultados
+%% ---------------------------------------------------------------------
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\textwidth]{figuras/p1_bits_vs_bpb.pdf}
+\Description{Dos gráficas: aumento de bits por byte frente a bits por peso, y bits por byte frente al tamaño de los pesos, para los cinco modelos.}
+\caption{Grilla RTN en C4 en inglés. Izquierda: aumento relativo de bits
+por byte frente a bf16 en cada celda de la grilla, en escala
+logarítmica. Derecha: bits por byte frente al tamaño de los pesos; bf16
+es el punto más a la derecha de cada curva.}
+\label{fig:bits}
+\end{figure*}
+
+\begin{table*}[tp]
+\caption{Exactitud de bf16 (\%) y cambio de exactitud de cada
+configuración frente a bf16, en puntos. $^\ast$: caída o subida
+significativa según McNemar con corrección de Holm ($p<0{,}05$). GPTQ
+\wb{4}{64} es la semilla 0.}
+\label{tab:exactitud}
+% fuente: generado/tabla_exactitud.tex (src/articulo.py)
+\small
+\renewcommand{\arraystretch}{0.96}% cabe en una página
+\ajustar{\input{generado/tabla_exactitud.tex}}
+\end{table*}
+
+\section{Resultados}
+\label{sec:resultados}
+
+
+Todos los cambios se miden por ítem frente a la referencia bf16 del
+mismo modelo. La sección sigue las preguntas de la
+Introducción: cuántos bits se pueden quitar (Figura~\ref{fig:bits} y
+Tablas~\ref{tab:exactitud} y~\ref{tab:primera}), qué tareas se degradan
+primero (Figura~\ref{fig:tareas} y Tabla~\ref{tab:ruido}), cómo se
+comparan los MoE con sus pares densos (Figuras~\ref{fig:moe}
+y~\ref{fig:rutas} y Tablas~\ref{tab:rutas} y~\ref{tab:ablaciones}), qué
+efecto tiene la granularidad (Figura~\ref{fig:granularidad}) y cuál el
+idioma (Figura~\ref{fig:idioma} y Tablas~\ref{tab:idioma}
+a~\ref{tab:calibracion}). En MGSM, Qwen3-30B-A3B no tiene la semilla 2 de GPTQ a 4 bits (Sección~\ref{sec:configuracion}).
+
+\subsection{Cuántos bits se pueden quitar}
+\label{sec:res-bits}
+
+La Figura~\ref{fig:bits} resume la grilla RTN en perplejidad. En el
+panel izquierdo, cada línea es un modelo y el eje vertical, en escala
+logarítmica, es el aumento de bits por byte frente a bf16 en cada celda
+de la grilla principal. Las cinco curvas tienen la misma forma: 8 bits no
+cambia el modelo (el aumento es como mucho de +0{,}02\,\%); con grupos
+de 64, 4 bits cuesta entre +1{,}0\,\% (OLMo-2 7B) y +2{,}8\,\%
+(Qwen3-4B); 3 bits, entre +5{,}3\,\% (OLMoE) y +15{,}0\,\% (OLMo-2 1B), y
+2 bits con grupos de 32, entre +40\,\% (OLMoE) y +240\,\% (Qwen3-4B).
+Por debajo de 4 bits, cada bit que se quita multiplica la pérdida por
+entre 4 y 19. El panel derecho muestra lo mismo como compromiso entre
+memoria y desempeño: cada curva recorre, de derecha a izquierda, bf16 y
+8, 4, 3 y 2 bits, y se mantiene plana hasta 4 bits antes de subir
+bruscamente. A 4 bits los pesos ocupan entre el 29 y el 47\,\% de su
+tamaño en bf16 (la fracción es mayor en los modelos pequeños, donde
+pesan más los embeddings y el \texttt{lm\_head}, que no se cuantizan),
+así que \wb{4}{64} es el último punto de la parte plana de la curva en
+los cinco modelos.
+% fuente: resultados/tablas/p4_granularidad_delta_bpb_pct.csv y p1_frontera_pareto.csv
+
+La Tabla~\ref{tab:exactitud} da el detalle por modelo, tarea e idioma:
+la primera fila de cada modelo es su exactitud en bf16 y las siguientes,
+el cambio en puntos de cada configuración, con un asterisco cuando la
+caída o la subida es significativa. En los benchmarks se repite el
+patrón de la perplejidad. \cifra{p1.texto} La Tabla~\ref{tab:primera}
+condensa esa información en el mayor número de bits con una caída
+significativa: en casi todas las combinaciones de modelo, tarea e idioma
+es 3; solo OLMo-2 1B (en Global-MMLU en ambos idiomas y en MGSM en inglés) y Qwen3-30B-A3B (en Global-MMLU en inglés, con RTN) pierden ya a 4 bits, y con GPTQ varias combinaciones no muestran caídas significativas hasta 2 bits. En conjunto, 4 bits con grupos de 64 cuesta poco en todos los modelos, y 3 bits ya produce caídas significativas en todos ellos.
+
+
+\begin{table}[!htb]
+\caption{Mayor número de bits con una caída de exactitud significativa (McNemar-Holm, $p<0{,}05$) por tarea e idioma; un guion indica que no
+hay ninguna en la grilla.}
+\label{tab:primera}
+% fuente: generado/tabla_primera_perdida.tex
+\small
+\ajustar{\input{generado/tabla_primera_perdida.tex}}
+\end{table}
+
+\subsection{Qué tareas se degradan primero}
+\label{sec:res-tareas}
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\textwidth]{figuras/p2_tareas.pdf}
+\Description{Seis paneles: cambio de exactitud y tasa de flips frente al número de bits en Belebele, Global-MMLU y MGSM, por modelo y método.}
+\caption{Cambio de exactitud (arriba) y tasa de flips (abajo) frente a
+bf16 en inglés, por tarea y número de bits, con su IC del 95\,\%.
+Líneas continuas: RTN; punteadas: GPTQ. La franja gris es el ruido de
+fondo.}
+\label{fig:tareas}
+\end{figure*}
+
+La Figura~\ref{fig:tareas} compara las tres tareas en inglés: la fila de
+arriba es el cambio de exactitud y la de abajo la tasa de flips, ambas
+con su IC del 95\,\%; las líneas continuas son RTN, las punteadas GPTQ y
+la franja gris el ruido de fondo. \cifra{p2.texto} MGSM, la única tarea
+generativa, es la más sensible: a 4 bits pierde más exactitud y cambia
+aproximadamente el doble de respuestas que las dos tareas de opción
+múltiple, y a 2 bits su exactitud cae en promedio
+\cifra{p2.mgsm.2.delta} puntos. En las tareas de opción múltiple, la tasa de flips a 4 bits es menor en los Qwen3 y en OLMo-2 7B (entre 2 y 8\,\%) que en OLMoE (entre 7 y 11\,\%), pero en todos los modelos supera varias veces el ruido de fondo. Esas comparaciones con exactitud estable pero flips por encima del ruido son las que un reporte basado solo en la exactitud declararía sin pérdida.
+
+La Tabla~\ref{tab:ruido} muestra ese ruido de fondo por modelo, tarea e
+idioma: los flips y la KL media entre dos evaluaciones de bf16 que solo
+difieren en el tamaño de lote. Acota cuánto de los flips de la
+Figura~\ref{fig:tareas} puede deberse a la numérica y no a la
+cuantización. \cifra{ruido.texto} En opción múltiple el ruido es pequeño
+(como mucho 2{,}8\,\% de flips y una KL del orden de $10^{-3}$), pero en
+MGSM llega al 10{,}4\,\% en OLMoE: un cambio mínimo en un logit altera
+toda la cadena generada. Por eso, en MGSM solo cuentan como degradación
+los flips que superan con claridad ese piso.
+
+\begin{table}[!htb]
+\caption{Ruido de fondo: flips y KL media entre dos evaluaciones de bf16 con distinto tamaño de lote.}
+\label{tab:ruido}
+% fuente: generado/tabla_ruido.tex
+\small
+\ajustar{\input{generado/tabla_ruido.tex}}
+\end{table}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\textwidth]{figuras/p3_moe_vs_denso.pdf}
+\Description{Tres gráficas de barras que comparan el aumento de perplejidad de cada MoE con el de su par denso por celda de la grilla.}
+\caption{Aumento de perplejidad en C4 en inglés con RTN
+($\mathrm{ppl}_q/\mathrm{ppl}_{\mathrm{bf16}}-1$, escala logarítmica,
+IC del 95\,\%) de cada MoE (barras lisas) frente a su par denso (barras
+rayadas), en las celdas de la grilla principal y con escalas por canal
+a 4 y 3 bits.}
+\label{fig:moe}
+\end{figure*}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\textwidth]{figuras/e_rutas_por_capa.pdf}
+\Description{Tres gráficas de líneas con la fracción de tokens que cambian de expertos por capa, para cada configuración.}
+\caption{Fracción de tokens cuyo conjunto top-$k$ de expertos cambia
+frente a bf16, por capa, en OLMoE (C4 en inglés) y Qwen3-30B-A3B (C4
+en inglés y mC4 en español). Líneas continuas: RTN; punteadas: GPTQ;
+gris: ruido de fondo (bf16 con otro tamaño de lote).}
+\label{fig:rutas}
+\end{figure*}
+
+\subsection{MoE frente a denso}
+\label{sec:res-moe}
+
+La Figura~\ref{fig:moe} compara cada MoE con su par denso en
+perplejidad: cada panel es una pareja, cada grupo de barras una celda de
+la grilla RTN (incluidas las escalas por canal) y el eje vertical, en
+escala logarítmica, el aumento de perplejidad frente a bf16. Las barras
+del MoE (lisas) quedan por debajo de las del denso (rayadas) en casi
+todas las celdas, y la distancia crece al bajar los bits. Con
+\wb{3}{64}, OLMoE aumenta +5{,}3\,\% sus bits por byte, frente a
++15{,}0\,\% de OLMo-2 1B y +7{,}6\,\% de OLMo-2 7B, y Qwen3-30B-A3B
++6{,}1\,\% frente a +12{,}7\,\% de Qwen3-4B. El caso extremo son las
+escalas por canal a 3 bits: la perplejidad de Qwen3-4B se multiplica por
+cerca de 200, y la de Qwen3-30B-A3B no llega a duplicarse. La única
+excepción es OLMo-2 7B a \wb{4}{64} (+1{,}0\,\% frente a +1{,}1\,\% de
+OLMoE); a 8 bits, todos quedan por debajo de +0{,}05\,\%.
+% fuente: resultados/tablas/p3_moe_vs_denso_rtn.csv
+
+En los benchmarks (Tabla~\ref{tab:exactitud}) la ventaja es menos
+consistente. \cifra{p3.texto} La pareja de Qwen3 conserva la ventaja del
+MoE hasta 3 bits, y a 2 bits los dos modelos colapsan por igual. En la
+pareja de OLMo, la ventaja de OLMoE frente a OLMo-2 1B no se mantiene a
+2 bits, donde pierde más exactitud; en parte porque OLMo-2 1B parte más
+cerca del azar (por ejemplo, 31{,}9\,\% en Global-MMLU en español y
+5{,}2\,\% en MGSM en español) y tiene menos exactitud que perder. Frente
+a OLMo-2 7B, emparejado por parámetros totales, OLMoE pierde más a 4 y 3
+bits: con el mismo número total de pesos, el denso resiste mejor en los
+benchmarks, aunque no en perplejidad.
+
+\begin{table}[!htb]
+\caption{Fracción de tokens con otro conjunto de expertos frente a bf16, promediada sobre capas, en C4 (en) y mC4 (es).}
+\label{tab:rutas}
+% fuente: generado/tabla_rutas.tex
+\small
+\ajustar{\input{generado/tabla_rutas.tex}}
+\end{table}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\textwidth]{figuras/p4_granularidad.pdf}
+\Description{Cinco mapas de calor del aumento de bits por byte por número de bits y granularidad, uno por modelo.}
+\caption{Aumento de bits por byte (\%) frente a bf16 en C4 en inglés con
+RTN, por bits y granularidad; un guion indica una celda no medida.}
+\label{fig:granularidad}
+\end{figure*}
+
+La cuantización también cambia qué expertos procesan cada token, aunque el enrutador quede en bf16. La Figura~\ref{fig:rutas} muestra, capa por capa, la fracción de tokens cuyo conjunto top-$k$ de expertos cambia frente a bf16, y la Tabla~\ref{tab:rutas} la promedia sobre las capas. \cifra{rutas.texto} En OLMoE la fracción es máxima desde la primera capa y baja lentamente con la profundidad. En Qwen3-30B-A3B, en cambio, crece en las primeras seis capas, se mantiene estable en el resto de la red, con una caída hacia la capa 36, y cae en la última; es decir, la perturbación se acumula al comienzo de la red, pero no a lo largo de toda ella. GPTQ cambia menos rutas que RTN en todas las celdas, a 8 bits las dos curvas quedan casi sobre la del ruido, y en
+Qwen3-30B-A3B cambian más tokens en español que en inglés (48{,}7\,\% frente a 38{,}6\,\% con RTN \wb{4}{64}). Parte de esa diferencia es ruido: entre dos corridas de bf16 con distinto tamaño de lote ya cambian el 15{,}0\,\% de los tokens en español y el 9{,}6\,\% en inglés, y a 8 bits la tasa apenas supera ese piso (11{,}1\,\% frente a 9{,}6\,\% en inglés). Aun descontando el ruido, a 4 bits cambian más tokens en español (33{,}7 frente a 29{,}0 puntos por encima del piso).
+% fuente: generado/tabla_rutas.tex
+
+
+\begin{table}[!htb]
+\caption{Ablaciones de precisión mixta con RTN: aumento de bits por byte en C4 en inglés frente a bf16 según qué capas se cuantizan.}
+\label{tab:ablaciones}
+% fuente: generado/tabla_ablaciones.tex
+\small
+\ajustar{\input{generado/tabla_ablaciones.tex}}
+\end{table}
+
+Las ablaciones de precisión mixta de la Tabla~\ref{tab:ablaciones}
+indican de dónde viene la pérdida: cada fila es una celda RTN y cada
+columna, qué capas se cuantizan (todas, todas más el enrutador, solo la
+MLP o los expertos, o solo la atención). \cifra{ablaciones.texto} En OLMoE, cuantizar
+solo la atención cuesta casi lo mismo que cuantizar solo los expertos
+(+2{,}2\,\% frente a +2{,}6\,\% a 3 bits), aunque la atención tiene unas
+24 veces menos parámetros; en OLMo-2 7B, en cambio, casi toda la pérdida
+viene de la MLP (+5{,}6\,\% frente a +1{,}2\,\%). En Qwen3-30B-A3B se
+repite el patrón de OLMoE: a 3 bits, solo la atención cuesta +2{,}7\,\% y
+solo los expertos +3{,}1\,\%, aunque la atención tiene unas 32 veces menos
+parámetros; y cuantizar también el enrutador casi duplica la pérdida,
+mucho más que en OLMoE. Esto coincide con la curtosis de los enrutadores
+(Sección~\ref{sec:metodologia}), que en Qwen3-30B-A3B (74) duplica la de
+OLMoE (34): con más valores atípicos, una escala por grupo los
+representa peor, y dejarlos en bf16, como en la grilla principal, evita
+ese costo.
+% fuente: generado/tabla_ablaciones.tex y resultados/tablas/arquitectura_y_pesos.csv
+
+\subsection{Granularidad}
+\label{sec:res-granularidad}
+
+
+La Figura~\ref{fig:granularidad} muestra, para cada modelo, el aumento
+de bits por byte de RTN en cada combinación de bits (filas) y
+granularidad (columnas, de la más gruesa a la más fina). La granularidad
+importa tanto como los bits: la primera columna, con una sola escala
+por tensor, colapsa ya a 4 bits en los cinco modelos
+(entre +361\,\% y +505\,\% de bits por byte). Con escalas por canal, 4
+bits cuesta entre +2{,}9\,\% y +9{,}4\,\%, y los grupos bajan ese costo a
+entre +1{,}0\,\% y +2{,}8\,\% con 64 pesos y entre +0{,}7\,\% y
++2{,}0\,\% con 32. A 3 bits la diferencia crece: pasar de escalas por
+canal a grupos de 64 reduce el aumento de bits por byte entre 3{,}7 y 16
+veces, y la reducción es mayor en los densos (4{,}8 a 16) que en los MoE
+(3{,}7 y 4{,}3). A 2 bits, ni siquiera los grupos de 32 bastan: el
+aumento sigue entre +40\,\% y +240\,\%. Que los MoE ganen menos con
+grupos finos es coherente con las colas más ligeras de los pesos de
+los expertos (Sección~\ref{sec:metodologia}): con menos valores
+atípicos, una escala gruesa pierde menos.
+% fuente: resultados/tablas/p4_granularidad_delta_bpb_pct.csv y p4_canal_vs_grupo.csv
+
+\subsection{Idioma}
+\label{sec:res-idioma}
+
+\begin{table*}[!t]
+\caption{Brecha español $-$ inglés en Qwen3 del cambio de exactitud
+($G_\Delta$, puntos) y de la tasa de flips ($G_F$, puntos);
+$^\dagger$: el IC del 95\,\% pareado excluye el cero.}
+\label{tab:idioma}
+% fuente: generado/tabla_idioma.tex
+\small
+\ajustar{\input{generado/tabla_idioma.tex}}
+\end{table*}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\textwidth]{figuras/idioma_es_menos_en.pdf}
+\Description{Tres gráficas de la brecha español menos inglés frente al número de bits, por modelo y método.}
+\caption{Brecha español $-$ inglés por número de bits, con su IC del
+95\,\% pareado por pregunta: KL en Belebele y Global-MMLU, y tasa de
+flips en MGSM. Valores positivos: la cuantización afecta más al
+español.}
+\label{fig:idioma}
+\end{figure*}
+
+\begin{table}[!htb]
+\caption{Aumento de bits por byte frente a bf16 en C4 en inglés y mC4 en español, y su diferencia (puntos porcentuales).}
+\label{tab:ppl-idioma}
+% fuente: generado/tabla_ppl_idioma.tex
+\small
+\ajustar{\input{generado/tabla_ppl_idioma.tex}}
+\end{table}
+
+\begin{table*}[!t]
+\caption{Idioma de calibración en Qwen3-4B (GPTQ \wb{4}{64}, media
+$\pm$ desviación estándar sobre 3 semillas; RTN como control): brechas
+español $-$ inglés del cambio de exactitud ($G_\Delta$) y de los flips
+($G_F$), y aumento de bits por byte en cada idioma.}
+\label{tab:calibracion}
+% fuente: generado/tabla_calibracion.tex
+\small
+\ajustar{\input{generado/tabla_calibracion.tex}}
+\end{table*}
+
+La Tabla~\ref{tab:idioma} compara la degradación en español y en inglés
+sobre las mismas preguntas en los dos Qwen3, los modelos multilingües
+del estudio: cada celda es la brecha español $-$ inglés del cambio de
+exactitud ($G_\Delta$) o de la tasa de flips ($G_F$), en puntos, con una
+daga cuando el IC pareado excluye el cero. \cifra{idioma.texto} La
+brecha es pequeña frente al efecto de los bits: el español no se degrada
+sistemáticamente más en exactitud, pero tiende a acumular más flips,
+sobre todo a 3 bits. La Figura~\ref{fig:idioma} extiende la comparación
+a los cinco modelos, con la brecha de la KL en las tareas de opción
+múltiple y la de los flips en MGSM. Hasta 4 bits las brechas de la KL
+son prácticamente nulas; a 3 y 2 bits se abren en ambas direcciones. En OLMo-2 1B y OLMoE, entrenados casi solo en inglés, la brecha de flips en MGSM es negativa porque en español resuelven muchos menos problemas en bf16 (5{,}2\,\% OLMo-2 1B) y tienen menos respuestas correctas que puedan cambiar; no indica que el español sea más robusto.
+
+En perplejidad la brecha es más clara (Tabla~\ref{tab:ppl-idioma}, que
+compara el aumento de bits por byte en C4 en inglés y en mC4 en
+español). \cifra{pplidioma.texto} La brecha crece al bajar los bits y es
+mayor en el denso que en el MoE: a 2 bits con RTN, +34{,}7 puntos en
+Qwen3-4B frente a +10{,}5 en Qwen3-30B-A3B. Con GPTQ calibrado en Pile,
+que es casi todo inglés, la pérdida baja en los dos idiomas pero la
+brecha relativa se amplía: en Qwen3-4B con \wb{3}{64}, el español pierde
+4{,}4 puntos más que el inglés, frente a 2{,}9 con RTN.
+% fuente: generado/tabla_ppl_idioma.tex
+
+Calibrar en español corrige esa brecha en perplejidad, pero no en los
+benchmarks (Tabla~\ref{tab:calibracion}, con la media y la desviación
+estándar sobre tres semillas y RTN como control sin datos). Con GPTQ \wb{4}{64} en
+Qwen3-4B, la calibración en Pile aumenta los bits por byte
+\cifra{calibracion.ppl.pile.c4-en} en inglés y
+\cifra{calibracion.ppl.pile.c4-es} en español; con mC4 en español,
+\cifra{calibracion.ppl.c4es.c4-en} y \cifra{calibracion.ppl.c4es.c4-es};
+es la única calibración con la que el español pierde menos que el
+inglés en perplejidad.
+\cifra{calibracion.texto} Es decir, en los benchmarks la diferencia
+entre calibraciones es del orden de la variación entre semillas: el
+idioma de calibración cambia cómo el modelo predice el texto, pero no
+qué responde a las preguntas.
+
+%% ---------------------------------------------------------------------
+%% 7. Discusión
+%% ---------------------------------------------------------------------
+\section{Discusión}
+\label{sec:discusion}
+
+\subsection{Análisis de errores}
+El estudio no tiene una clase objetivo que permita una matriz de
+confusión: el error de interés es el cambio de cada respuesta frente al
+modelo en bf16. Tres patrones se repiten en los resultados.
+
+Primero, la exactitud agregada esconde cambios, porque los flips en las dos direcciones se compensan. Con GPTQ \wb{4}{64}, Qwen3-4B cambia 168 respuestas de Global-MMLU en inglés (85 que acertaba y ahora falla y 83 al revés), el 5{,}9\,\% de las preguntas frente a un ruido de fondo del 1{,}4\,\%, y su exactitud cambia solo 0{,}1 puntos; OLMoE, en la versión en español, cambia 325 respuestas (162 y 163), el 11{,}4\,\% frente a un ruido del 2{,}6\,\%, con un cambio neto de una sola respuesta. En total, en \cifra{p2.ocultos} comparaciones la exactitud no cambia de forma significativa pero los flips superan el ruido (Sección~\ref{sec:res-tareas}). La prueba de McNemar, que solo mira el balance entre las dos direcciones, no detecta estos casos; los flips y la KL sí. Coincide con lo observado por Dutta et al.~\cite{dutta2024accuracy}: reportar solo la exactitud subestima el efecto de la cuantización.
+
+
+
+% fuente: resultados/comparaciones/Qwen3-4B-Base__eval_global_mmlu_full_en+global_mmlu_full_es_k5_limit50.0.csv,
+% resultados/comparaciones/OLMoE-1B-7B-0125__eval_global_mmlu_full_en+global_mmlu_full_es_k5_limit50.0.csv
+% y resultados/tablas/ruido_de_fondo.csv
+
+Segundo, los errores se concentran donde la tarea encadena decisiones.
+En MGSM, una diferencia mínima en un logit cambia un token y, con él,
+toda la cadena de razonamiento; por eso es la tarea con más flips a 4
+bits y también la de mayor ruido de fondo (hasta 10{,}4\,\% en OLMoE).
+En opción múltiple, la respuesta depende de comparar cuatro
+log-verosimilitudes, y el cambio aparece antes en el modelo con menos
+margen: OLMo-2 1B, cuya exactitud en bf16 está más cerca del azar, es el
+único que pierde exactitud de forma significativa a 4 bits en varias
+tareas (Tabla~\ref{tab:primera}).
+
+Tercero, en los MoE el error tiene un componente propio: el cambio de
+rutas. Aunque el enrutador queda en bf16, con RTN a 4 bits cerca del
+40\,\% de los tokens pasa por un conjunto distinto de expertos
+(Tabla~\ref{tab:rutas}), y el cambio aparece desde las primeras capas.
+Que la perplejidad aumente poco pese a ese cambio sugiere que los
+expertos alternativos producen salidas parecidas; que en los benchmarks
+la ventaja del MoE no sea consistente sugiere que esa redundancia no
+basta cuando la respuesta depende de pocos tokens decisivos.
+
+\subsection{Limitaciones}
+\paragraph{Tamaño de las muestras.} Global-MMLU se evaluó con 50
+preguntas por materia (2\,850 por idioma) y MGSM tiene solo 250
+problemas, así que sus intervalos de confianza son amplios: en MGSM, a 4
+bits solo una caída resulta significativa tras la corrección de Holm
+(Tabla~\ref{tab:primera}). Que una celda no tenga caídas significativas
+no prueba que no las haya.
+
+
+
+\paragraph{Cobertura de modelos e idiomas.} Se usan dos familias y cinco modelos base de hasta 30\,B parámetros; los resultados pueden no extenderse a modelos con ajuste de instrucciones ni a MoE más grandes. OLMo y OLMoE se entrenaron casi solo en inglés: en español rinden mucho menos que en inglés, y OLMo-2 1B queda cerca del azar (31{,}9\,\% en Global-MMLU y 5{,}2\,\% en MGSM). Con referencias tan distintas entre idiomas, la brecha de degradación mezcla el efecto de la cuantización con el de la capacidad de partida, por lo que el contraste de idioma se centra en Qwen3. Además, inglés y español son idiomas de escritura latina con muchos recursos, y Marchisio et al.~\cite{marchisio2024multilingual} encuentran que el daño es mayor en idiomas de escritura no latina. Qwen3-30B-A3B no se evaluó en MGSM con la semilla 2 de GPTQ a 4 bits.
+
+\paragraph{Qué se mide y qué no.} Solo se cuantizan los pesos; las
+activaciones y la caché KV, que Li et al.~\cite{li2024evaluating}
+identifican como más sensibles, quedan en bf16. RTN se aplica como
+cuantización simulada y no se midieron latencia ni memoria en GPU con
+kernels de baja precisión: los tamaños de la Figura~\ref{fig:bits} son
+estimaciones a partir del formato guardado. Tampoco se compara con otros
+métodos con calibración, como AWQ~\cite{lin2024awq}.
+
+\paragraph{Validez interna.} El ruido de fondo se estima con una sola
+repetición de bf16 que cambia el tamaño de lote, por lo que
+probablemente subestima la variabilidad numérica. La variación entre
+semillas de calibración a 4 bits (desviación media de
+\cifra{semillas.demedia} puntos de exactitud, máximo
+\cifra{semillas.demax}) es comparable a varios de los efectos medidos a
+esa precisión. GPTQ se ejecutó con Intel Neural Compressor tras corregir
+seis errores; las correcciones se verificaron con pruebas, pero son
+cambios propios sobre una biblioteca externa. Además, el bootstrap remuestrea preguntas y no pasajes, así que en Belebele, donde varias preguntas comparten pasaje, los intervalos pueden quedar algo estrechos. Por último, en Belebele los ejemplos few-shot salen de la misma partición que se evalúa.
+
+\subsection{Consideraciones éticas}
+\paragraph{Datos y licencias.} El estudio no recolecta datos personales
+y usa solo conjuntos públicos: Global-MMLU (Apache~2.0), Belebele y MGSM
+(CC~BY-SA~4.0) y C4 y mC4 (ODC-BY~1.0). The Pile mezcla fuentes con
+licencias distintas y texto web que puede contener información personal,
+por lo que no se redistribuye: solo se guardan los índices y las huellas
+de las secuencias usadas. Los modelos base tienen licencia Apache~2.0, y
+los checkpoints cuantizados se publican con la misma licencia y una
+ficha que indica su origen en Hugging Face
+(\url{https://huggingface.co/cantgetpastmesa}).
+
+\paragraph{Equidad entre idiomas.} La cuantización puede afectar de forma
+desigual a hablantes de distintos idiomas. Aquí la brecha es pequeña en
+exactitud, pero el español acumula más flips y su perplejidad se degrada
+más, sobre todo en el modelo denso y con calibración en inglés. Además,
+el español ya cuesta más: los tokenizadores lo fragmentan en más tokens
+(1{,}71 frente a 1{,}37 tokens por palabra con el de Qwen3 en
+Global-MMLU), así que cada consulta es más cara. Quien despliegue un
+modelo cuantizado para usuarios hispanohablantes debería evaluarlo en
+español y no extrapolar los resultados en inglés.
+
+\paragraph{Usos y costo.} Cuantizar abarata el acceso a modelos grandes,
+lo que favorece a equipos con pocos recursos, pero también facilita
+ejecutar modelos base que no tienen ajuste de seguridad; los checkpoints
+cuantizados heredan las limitaciones y advertencias de sus modelos de
+origen. Los experimentos consumieron \cifra{costo.total} GPU-horas medidas
+(Figura~\ref{fig:computo}), el \cifra{costo.eval.pct} de ellas en la
+evaluación; no se midió el consumo de energía.
+
+%% ---------------------------------------------------------------------
+%% 8. Conclusiones y trabajo futuro
+%% ---------------------------------------------------------------------
+\section{Conclusiones y trabajo futuro}
+\label{sec:conclusiones}
+
+Este trabajo comparó la cuantización post-entrenamiento solo de pesos en
+cinco modelos base densos y MoE, con RTN y GPTQ sobre la misma
+cuadrícula y con métricas por ítem en inglés y en español. Las respuestas
+a las cinco preguntas de la Introducción son:
+\begin{enumerate}
+  \item \textbf{Bits.} A 8 bits ningún cambio de exactitud es significativo, y 4 bits con grupos de 64 cuesta poco (entre +1{,}0 y +2{,}8\,\% de bits por byte, con los pesos en el 29--47\,\% de su tamaño en bf16), por lo que \wb{4}{64} es la configuración que más memoria ahorra sin una pérdida importante. A 3 bits todos los modelos tienen caídas significativas. \cifra{resumen.gptq}
+  \item \textbf{Tareas.} El razonamiento matemático generativo (MGSM) se
+  degrada primero, y la exactitud promedio esconde parte del daño: en
+  \cifra{p2.ocultos} comparaciones los flips superan el ruido sin que la
+  exactitud cambie de forma significativa.
+  \item \textbf{MoE frente a denso.} Los MoE son más robustos en
+  perplejidad en casi todas las celdas, pero no de forma consistente en
+  los benchmarks: la ventaja se mantiene en la pareja de Qwen3 hasta 3
+  bits, mientras que OLMoE pierde más que OLMo-2 7B a 4 y 3 bits. Aunque
+  el enrutador quede en bf16, la cuantización cambia los expertos de
+  cerca del 40\,\% de los tokens a 4 bits, y cuantizarlo también casi
+  duplica la pérdida en Qwen3-30B-A3B.
+  \item \textbf{Granularidad.} Importa tanto como los bits: una sola
+  escala por tensor colapsa ya a 4 bits, y a 3 bits los grupos de 64
+  reducen la pérdida entre 3{,}7 y 16 veces frente a las escalas por
+  canal, menos en los MoE.
+ \item \textbf{Idioma.} En Qwen3 la brecha entre español e inglés es pequeña en exactitud, pero el español acumula más flips y su perplejidad se degrada más, sobre todo en el modelo denso. Calibrar en español cierra la brecha en perplejidad, pero no en los benchmarks, lo que concilia los resultados de Chimoto et al.~\cite{chimoto2026calibrating}, que miden perplejidad, y de Borgersen y Goodwin~\cite{borgersen2025kquant}, que miden desempeño en tareas.
+\end{enumerate}
+
+Quedan varias líneas abiertas. La más directa es cuantizar también las
+activaciones y la caché KV, y medir latencia y memoria con kernels
+reales de baja precisión. Otra es comparar otros métodos con
+calibración, como AWQ, y estrategias de precisión mixta que dejen en
+alta precisión el enrutador y la atención de los MoE, que en las
+ablaciones son las partes con mayor costo por parámetro. También
+conviene extender el contraste de idioma a idiomas con menos recursos y
+escrituras no latinas, y la evaluación generativa más allá de MGSM, con
+evaluación humana o un LLM como juez, como en Marchisio et
+al.~\cite{marchisio2024multilingual}. Por último, aumentar el tamaño de las muestras estrecharía los
+intervalos de confianza.
+
+%% ---------------------------------------------------------------------
+%% 9. Referencias
+%% ---------------------------------------------------------------------
+\bibliographystyle{estilo/ACM-Reference-Format}
+\bibliography{references}
+
+\end{document}
