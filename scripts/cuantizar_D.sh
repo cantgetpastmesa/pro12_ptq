@@ -2,7 +2,7 @@
 # Ítem D (idioma de calibración): GPTQ w4g64 de Qwen3-4B-Base calibrada en C4-en o en C4-es,
 # semillas 0, 1 y 2, con el MISMO commit del modelo que la grilla principal.
 #
-# Uso (ml-server03, una cola por GPU, dentro de tmux, desde la raíz del proyecto):
+# Uso (desde la raíz del proyecto; una cola por GPU):
 #   CUDA_VISIBLE_DEVICES=0 bash scripts/cuantizar_D.sh c4-en
 #   CUDA_VISIBLE_DEVICES=1 bash scripts/cuantizar_D.sh c4-es
 # El commit se lee del meta.json de Qwen3-4B-Base_gptq_w4g64_s0 si está en modelos_cuantizados/;

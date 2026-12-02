@@ -8,7 +8,7 @@
 | Video de la presentación (YouTube) | **PENDIENTE** |
 | Artículo (PDF y fuente LaTeX) | **PENDIENTE** (proyecto de Overleaf del equipo) |
 | Datos procesados (`datos_procesados.zip`) | **PENDIENTE** (Google Drive / OneDrive, acceso público) |
-| Pesos de los modelos cuantizados (30 checkpoints GPTQ, 153 GiB) | **PENDIENTE** |
+| Pesos de los modelos cuantizados (36 checkpoints GPTQ: 30 de la grilla + 6 del ítem D, ~165 GB) | Hugging Face, un repositorio por modelo: [OLMo-2 1B](https://huggingface.co/cantgetpastmesa/pro12-ptq-OLMo-2-0425-1B-gptq) · [OLMo-2 7B](https://huggingface.co/cantgetpastmesa/pro12-ptq-OLMo-2-1124-7B-gptq) · [OLMoE](https://huggingface.co/cantgetpastmesa/pro12-ptq-OLMoE-1B-7B-0125-gptq) · [Qwen3-4B](https://huggingface.co/cantgetpastmesa/pro12-ptq-Qwen3-4B-Base-gptq) · [Qwen3-30B-A3B](https://huggingface.co/cantgetpastmesa/pro12-ptq-Qwen3-30B-A3B-Base-gptq) |
 
 El proyecto aplica cuantización post-entrenamiento solo de pesos (W*b*A16, *b* ∈ {8, 4, 3, 2})
 con RTN (*redondeo al más cercano*) y GPTQ a cinco modelos base emparejados para aislar la
@@ -44,7 +44,7 @@ Belebele, MGSM), usando métricas por ítem (*flips*, KL, McNemar, IC bootstrap)
 │   ├── run_grid.sh            grilla RTN de perplejidad (18 configuraciones por modelo)
 │   ├── ablaciones_E.sh        ablaciones de precisión mixta (router / expertos / atención)
 │   ├── cuantizar_D.sh         GPTQ calibrada en C4-en / C4-es (ítem D)
-│   └── subir.sh               (en el Mac) sube los checkpoints al servidor de evaluación a medida que hay espacio
+│   └── exportar_articulo.sh   copia las tablas y figuras generadas al proyecto LaTeX del artículo
 ├── tests/                     pruebas en CPU (sin GPU ni red); todas terminan en "TODO OK"
 ├── datos/
 │   ├── README.md              fuentes, licencias y qué hay en procesados/
@@ -55,8 +55,7 @@ Belebele, MGSM), usando métricas por ítem (*flips*, KL, McNemar, IC bootstrap)
 │   ├── eval/                  pase de evaluación: una carpeta por configuración (ver abajo)
 │   ├── comparaciones/         salidas de comparar.py (las genera el notebook 04)
 │   ├── figuras/  tablas/      figuras (PNG + PDF) y tablas (CSV + LaTeX) del artículo
-├── docs/                      propuesta (Entrega 1), retroalimentación, grilla, plan de evaluación A–E,
-│   └── notas_articulo/        material para las secciones del artículo
+├── docs/                      propuesta (Entrega 1), retroalimentación del profesor y grilla experimental
 └── referencia/                código original de Martín y versiones anteriores (solo consulta)
 ```
 
@@ -69,9 +68,9 @@ Python 3.12. Con [uv](https://docs.astral.sh/uv/) (o `pip`):
 
 ```bash
 uv venv --python-preference only-managed --python 3.12 .venv && source .venv/bin/activate   # Python de uv: trae los headers que Triton necesita
-# CPU / Mac:
+# sin GPU (CPU):
 uv pip install -r requirements.txt
-# servidores con GPU NVIDIA (CUDA 12.6): primero torch con CUDA, luego el resto SIN torch
+# con GPU NVIDIA (CUDA 12.6): primero torch con CUDA, luego el resto SIN torch
 # (si no, se reemplaza la versión +cu126 por la de PyPI)
 uv pip install "torch==2.14.*" --index-url https://download.pytorch.org/whl/cu126
 grep -v '^torch' requirements.txt > /tmp/req.txt && uv pip install -r /tmp/req.txt
@@ -111,22 +110,25 @@ MoE diminuto en CPU (demostración); las corridas con los modelos reales se leen
 
 ### B. Todo desde cero (GPU)
 
-Los pasos y el hardware donde se corrieron. Los comandos se lanzan desde la raíz del proyecto
-(en los servidores, dentro de `tmux`).
+Los comandos se lanzan desde la raíz del proyecto. Los pasos 2 y 3 pueden omitirse
+descargando los checkpoints de Hugging Face (ver [Pesos](#pesos)) en `modelos_cuantizados/`.
+La columna GPU indica el tipo de GPU con que se obtuvieron los resultados publicados.
 
-| # | Paso | Comando | Máquina |
+| # | Paso | Comando | GPU |
 |---|---|---|---|
-| 1 | Grilla RTN de perplejidad (5 modelos × 18 configuraciones) | `bash scripts/run_grid.sh <modelo>` (el 30B con `--device-map auto` en 2 GPUs) | ml-server03 |
-| 2 | 30 cuantizaciones GPTQ (5 modelos × w8, w4 ×3 semillas, w3, w2) | `python src/cola.py --gpus 0,1,2,3` | ml-server03 |
-| 3 | Ítem D: GPTQ w4 de Qwen3-4B calibrada en C4-en y C4-es (3 semillas) | `bash scripts/cuantizar_D.sh c4-en` y `... c4-es` | ml-server03 |
-| 4 | Ítem E: ablaciones de precisión mixta | `bash scripts/ablaciones_E.sh <modelo>` | ml-server03 |
-| 5 | Pase de evaluación: Qwen3-4B, OLMoE, OLMo-2-1B (+ ítem D) | `python src/cola_eval.py --modelos ... --batch-size 2 --evals ... --borrar --borrar-base` (MGSM con lote 8: `"mgsm_native_cot_en,mgsm_native_cot_es\|8\|\|8"`) | L40 |
-| 6 | Pase de evaluación: OLMo-2-7B | el mismo comando, `--modelos allenai/OLMo-2-1124-7B`, en una GPU | ml-server03 (A40) |
-| 7 | Pase de evaluación: Qwen3-30B-A3B, en dos pasadas | `python src/cola_eval.py --modelos Qwen/Qwen3-30B-A3B-Base --batch-size 2 --batch-ruido 1 --max-memory 0:28GiB,1:42GiB` primero con Global-MMLU y Belebele, después solo con MGSM (`--sin-ppl --sin-rutas`) | ml-server03 (2 A40) |
-| 8 | Traer los resultados a `resultados/eval/` y ejecutar el notebook 04 | ver `notebooks/03_evaluacion.ipynb`, sección 3.1 | — |
+| 1 | Grilla RTN de perplejidad (5 modelos × 18 configuraciones) | `bash scripts/run_grid.sh <modelo>` (el 30B con `--device-map auto` en 2 GPUs) | A40 |
+| 2 | 30 cuantizaciones GPTQ (5 modelos × w8, w4 ×3 semillas, w3, w2) | `python src/cola.py --gpus 0,1,2,3` | A40 |
+| 3 | Ítem D: GPTQ w4 de Qwen3-4B calibrada en C4-en y C4-es (3 semillas) | `bash scripts/cuantizar_D.sh c4-en` y `... c4-es` | A40 |
+| 4 | Ítem E: ablaciones de precisión mixta | `bash scripts/ablaciones_E.sh <modelo>` | A40 |
+| 5 | Pase de evaluación: Qwen3-4B, OLMoE, OLMo-2-1B (+ ítem D) | `python src/cola_eval.py --modelos ... --batch-size 2 --evals ...` (MGSM con lote 8: `"mgsm_native_cot_en,mgsm_native_cot_es\|8\|\|8"`) | L40 |
+| 6 | Pase de evaluación: OLMo-2-7B | el mismo comando, `--modelos allenai/OLMo-2-1124-7B`, en una GPU | A40 |
+| 7 | Pase de evaluación: Qwen3-30B-A3B | `python src/cola_eval.py --modelos Qwen/Qwen3-30B-A3B-Base --batch-size 2 --batch-ruido 1 --max-memory 0:28GiB,1:42GiB` (2 GPUs de 48 GB) | 2× A40 |
+| 8 | Copiar las carpetas de resultados a `resultados/eval/` y ejecutar el notebook 04 | ver abajo | — |
 
-Los comandos completos (con las subidas desde el Mac, el ítem D y los planes B de memoria)
-están en el notebook 03, sección 3.1, y en `docs/plan_evaluacion_A-E.md`.
+Los comandos completos de cada paso, con todas sus opciones, están en el notebook 03,
+sección 3.1. `cola_eval.py` deja en `logs/cola_eval.tsv` el registro de cada configuración;
+para el notebook 04 basta copiar las carpetas `modelos_cuantizados/<configuración>/` (sin los
+`quant.safetensors`) a `resultados/eval/`, y ese registro como `resultados/eval/cola_eval_<GPU>.tsv`.
 
 Todas las configuraciones de un mismo modelo deben evaluarse en el **mismo tipo de GPU**: la
 numérica de bf16 cambia entre A40 y L40.
@@ -137,13 +139,25 @@ MGSM genera como máximo 256 tokens (el `max_gen_toks` de lm-eval). Los Qwen3-Ba
 
 ### Pesos
 
-La cuantización GPTQ es la parte costosa (30 GPU-horas), así que los 30 checkpoints se
-comparten en el enlace de la tabla de arriba (formato en `src/inc_rtn_gptq.py`: enteros
+La cuantización GPTQ es la parte costosa (30 GPU-horas), así que los checkpoints (los 30 de
+la grilla y los 6 del ítem D) se publican en Hugging Face, en
+[`cantgetpastmesa/pro12-ptq-<Modelo>-gptq`](https://huggingface.co/cantgetpastmesa): un
+repositorio por modelo base, con una carpeta por configuración (`gptq_w4g64_s0/`, …) que
+contiene `meta.json` y `quant.safetensors`. Formato en `src/inc_rtn_gptq.py`: enteros
 empaquetados + escalas fp16 + *zero-points* uint8 por grupo; las capas no cuantizadas se toman
-del modelo base de Hugging Face en el mismo commit). Para verificarlos:
+del modelo base de Hugging Face en el mismo commit (registrado en `meta.json`). Para usar uno:
 
 ```bash
-cd <carpeta con modelos_cuantizados/> && shasum -a 256 -c resultados/cuantizacion/checksums.sha256
+hf download cantgetpastmesa/pro12-ptq-Qwen3-4B-Base-gptq --include "gptq_w4g64_s0/*" --local-dir pesos
+python -c "import sys; sys.path.insert(0, 'src'); from inc_rtn_gptq import load_quantized; \
+           model, tok, meta = load_quantized('pesos/gptq_w4g64_s0')"
+python src/evaluar.py --quantized pesos/gptq_w4g64_s0 ...   # evaluarlo como en el artículo (ver --help)
+```
+
+Para verificar una copia local de los 30 checkpoints de la grilla principal:
+
+```bash
+cd <carpeta que contiene modelos_cuantizados/> && sha256sum -c <repo>/resultados/cuantizacion/checksums.sha256
 ```
 
 Las RTN no necesitan pesos: `evaluar.py --rtn-bits B` las aplica en memoria (idénticas bit a
@@ -151,17 +165,17 @@ bit a las RTN guardadas por INC; prueba T7 de `tests/pruebas_extra.py`).
 
 ## Hardware y tiempos
 
-| Máquina | Hardware | Uso |
-|---|---|---|
-| ml-server03 | 4× NVIDIA A40 (46 GB), 48 núcleos, 251 GB de RAM | grilla RTN, cuantización GPTQ, ablaciones, evaluación del 30B |
-| adm-vm | 1× NVIDIA L40-48C (48 GB), 12 núcleos, 47 GB de RAM | evaluación de los 4 modelos pequeños |
-| Mac (Apple Silicon, 24 GB) | sin GPU | notebooks, análisis, respaldo y subida de checkpoints |
+| Hardware | Uso |
+|---|---|
+| 4× NVIDIA A40 (46 GB), 48 núcleos, 251 GB de RAM | grilla RTN, cuantización GPTQ (el 30B necesita ~130 GB de RAM), ablaciones, evaluación de OLMo-2-7B y del 30B |
+| 1× NVIDIA L40-48C (48 GB), 12 núcleos, 47 GB de RAM | evaluación de Qwen3-4B, OLMoE y OLMo-2-1B |
+| CPU | notebooks, análisis y pruebas |
 
 | Paso | Tiempo |
 |---|---|
 | Grilla RTN (90 configuraciones, 1 A40 por modelo; el 30B en 2) | 3,4 h de GPU medidas (30B: 1,8 h) |
 | 30 cuantizaciones GPTQ (A40) | 30,1 GPU-horas medidas: 30B ≈ 3,4 h por corrida; OLMoE ≈ 40 min; OLMo-7B ≈ 35 min; Qwen3-4B ≈ 20 min; OLMo-1B ≈ 6,5 min |
-| Pase de evaluación | estimado: ~21 h en la L40 (4 modelos + ítem D) y ~17 h en 2 A40 (30B); el tiempo real queda en `resultados/eval/cola_eval_*.tsv` |
+| Pase de evaluación | 22 h medidas en la L40 (3 modelos + ítem D); en A40, 9 h para OLMo-2-7B y 113 GPU-horas para el 30B (~2,8 h por configuración sin MGSM y ~3 h por configuración de MGSM, en 2 GPUs). Detalle en `resultados/eval/cola_eval_*.tsv` |
 | Notebooks (CPU) | 01: ~10–20 min (descargas); 02: ~7 min; 03: ~4 min; 04: ~1 min (+ ~10 min la primera vez que corre `comparar.py` sobre los resultados reales) |
 | Pruebas (CPU) | ~10 min en total |
 

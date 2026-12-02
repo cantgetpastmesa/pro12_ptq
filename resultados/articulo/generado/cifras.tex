@@ -7,11 +7,15 @@
 \defcifra{calibracion.ppl.pile.c4-en}{+1{,}04\,\%}
 \defcifra{calibracion.ppl.pile.c4-es}{+1{,}93\,\%}
 \defcifra{calibracion.texto}{Con GPTQ a 4 bits en Qwen3-4B, en Global-MMLU, la brecha del cambio de exactitud es de $-$0{,}7 (Pile), $-$0{,}7 (C4 en) y $-$0{,}8 (mC4 es) puntos, con una desviación entre semillas de hasta 0{,}9; en Belebele, la brecha del cambio de exactitud es de +0{,}0 (Pile), +0{,}1 (C4 en) y $-$0{,}4 (mC4 es) puntos, con una desviación entre semillas de hasta 0{,}4.}
-\defcifra{costo.evaluacion}{22{,}0 GPU-horas (L40) y 122{,}2 GPU-horas (A40)}
-\defcifra{idioma.n}{62}
+\defcifra{costo.30b.pct}{79\,\%}
+\defcifra{costo.descartado}{15{,}5}
+\defcifra{costo.eval.pct}{75\,\%}
+\defcifra{costo.evaluacion}{134{,}9 GPU-horas (A40) y 22{,}0 GPU-horas (L40)}
+\defcifra{costo.total}{209}
+\defcifra{idioma.n}{64}
 \defcifra{idioma.sigacc}{6}
 \defcifra{idioma.sigflips}{16}
-\defcifra{idioma.texto}{En Qwen3, la caída de exactitud es significativamente mayor en español en 6 de 62 comparaciones y la tasa de flips en 16. A 4 bits, la brecha media es de $-$0{,}5 puntos de exactitud y +0{,}8 de flips. A 3 bits, la brecha media es de +0{,}0 puntos de exactitud y +1{,}5 de flips. A 2 bits, la brecha media es de +1{,}1 puntos de exactitud y $-$0{,}3 de flips.}
+\defcifra{idioma.texto}{En Qwen3, la caída de exactitud es significativamente mayor en español en 6 de 64 comparaciones y la tasa de flips en 16. A 4 bits, la brecha media es de $-$0{,}5 puntos de exactitud y +0{,}8 de flips. A 3 bits, la brecha media es de +0{,}0 puntos de exactitud y +1{,}5 de flips. A 2 bits, la brecha media es de +1{,}1 puntos de exactitud y $-$0{,}3 de flips.}
 \defcifra{p1.gptq2.flipsmax}{82{,}4\,\%}
 \defcifra{p1.gptq2.max}{$-$3{,}2}
 \defcifra{p1.gptq2.min}{$-$81{,}6}
@@ -29,8 +33,8 @@
 \defcifra{p1.gptq4.nsig}{1}
 \defcifra{p1.gptq8.flipsmax}{12{,}8\,\%}
 \defcifra{p1.gptq8.max}{+1{,}2}
-\defcifra{p1.gptq8.min}{$-$0{,}5}
-\defcifra{p1.gptq8.n}{28}
+\defcifra{p1.gptq8.min}{$-$1{,}2}
+\defcifra{p1.gptq8.n}{30}
 \defcifra{p1.gptq8.nsig}{0}
 \defcifra{p1.gptqmenosrtn2}{+6{,}7}
 \defcifra{p1.gptqmenosrtn3}{+3{,}9}
@@ -56,7 +60,7 @@
 \defcifra{p1.rtn8.min}{$-$1{,}6}
 \defcifra{p1.rtn8.n}{30}
 \defcifra{p1.rtn8.nsig}{0}
-\defcifra{p1.texto}{A 8 bits, el cambio de exactitud está entre $-$1{,}6 y +1{,}6 puntos y 0 de 58 comparaciones son significativas. A 4 bits, RTN cambia la exactitud entre $-$12{,}0 y +0{,}4 puntos (4 de 30 caídas significativas); GPTQ cambia la exactitud entre $-$8{,}4 y +2{,}0 puntos (1 de 30 caídas significativas). A 3 bits, RTN cambia la exactitud entre $-$47{,}6 y $-$2{,}4 puntos (28 de 30 caídas significativas); GPTQ cambia la exactitud entre $-$32{,}0 y $-$1{,}2 puntos (23 de 30 caídas significativas). A 2 bits, RTN cambia la exactitud entre $-$88{,}8 y $-$5{,}2 puntos (30 de 30 caídas significativas); GPTQ cambia la exactitud entre $-$81{,}6 y $-$3{,}2 puntos (29 de 30 caídas significativas). En promedio sobre modelos, tareas e idiomas, GPTQ cambia la exactitud frente a RTN en +0{,}0 a 8 bits, +0{,}8 a 4 bits, +3{,}9 a 3 bits, +6{,}7 a 2 bits puntos. Entre las tres semillas de calibración de GPTQ a 4 bits, la desviación estándar del cambio de exactitud es en promedio de 1{,}02 puntos (máximo 3{,}49).}
+\defcifra{p1.texto}{A 8 bits, el cambio de exactitud está entre $-$1{,}6 y +1{,}6 puntos y 0 de 60 comparaciones son significativas. A 4 bits, RTN cambia la exactitud entre $-$12{,}0 y +0{,}4 puntos (4 de 30 caídas significativas); GPTQ cambia la exactitud entre $-$8{,}4 y +2{,}0 puntos (1 de 30 caídas significativas). A 3 bits, RTN cambia la exactitud entre $-$47{,}6 y $-$2{,}4 puntos (28 de 30 caídas significativas); GPTQ cambia la exactitud entre $-$32{,}0 y $-$1{,}2 puntos (23 de 30 caídas significativas). A 2 bits, RTN cambia la exactitud entre $-$88{,}8 y $-$5{,}2 puntos (30 de 30 caídas significativas); GPTQ cambia la exactitud entre $-$81{,}6 y $-$3{,}2 puntos (29 de 30 caídas significativas). En promedio sobre modelos, tareas e idiomas, GPTQ cambia la exactitud frente a RTN en +0{,}0 a 8 bits, +0{,}8 a 4 bits, +3{,}9 a 3 bits, +6{,}7 a 2 bits puntos. Entre las tres semillas de calibración de GPTQ a 4 bits, la desviación estándar del cambio de exactitud es en promedio de 1{,}04 puntos (máximo 3{,}49).}
 \defcifra{p2.belebele.2.delta}{$-$51{,}8}
 \defcifra{p2.belebele.2.flips}{62{,}3\,\%}
 \defcifra{p2.belebele.3.delta}{$-$9{,}9}
@@ -82,7 +86,7 @@
 \defcifra{p2.mgsm.8.delta}{$-$0{,}1}
 \defcifra{p2.mgsm.8.flips}{4{,}9\,\%}
 \defcifra{p2.ocultos}{64}
-\defcifra{p2.texto}{Con RTN, en inglés y en promedio sobre los modelos: Global-MMLU: a 4 bits, cambio medio de $-$1{,}9 puntos y 9{,}1\,\% de flips; a 3 bits, $-$7{,}8 y 21{,}8\,\%. Belebele: a 4 bits, cambio medio de $-$1{,}7 puntos y 7{,}0\,\% de flips; a 3 bits, $-$9{,}9 y 19{,}2\,\%. MGSM: a 4 bits, cambio medio de $-$5{,}2 puntos y 16{,}4\,\% de flips; a 3 bits, $-$25{,}4 y 32{,}0\,\%. En 64 de 238 comparaciones el cambio neto de exactitud no es significativo pero la tasa de flips supera el ruido de fondo.}
+\defcifra{p2.texto}{Con RTN, en inglés y en promedio sobre los modelos: Global-MMLU: a 4 bits, cambio medio de $-$1{,}9 puntos y 9{,}1\,\% de flips; a 3 bits, $-$7{,}8 y 21{,}8\,\%. Belebele: a 4 bits, cambio medio de $-$1{,}7 puntos y 7{,}0\,\% de flips; a 3 bits, $-$9{,}9 y 19{,}2\,\%. MGSM: a 4 bits, cambio medio de $-$5{,}2 puntos y 16{,}4\,\% de flips; a 3 bits, $-$25{,}4 y 32{,}0\,\%. En 64 de 240 comparaciones el cambio neto de exactitud no es significativo pero la tasa de flips supera el ruido de fondo.}
 \defcifra{p3.olmoe.olmo1b.2.delta}{$-$32{,}0 frente a $-$17{,}5}
 \defcifra{p3.olmoe.olmo1b.2.flips}{47{,}8\,\% frente a 36{,}3\,\%}
 \defcifra{p3.olmoe.olmo1b.3.delta}{$-$13{,}6 frente a $-$14{,}4}
@@ -104,9 +108,9 @@
 \defcifra{p3.texto}{Con RTN, en promedio sobre tareas e idiomas, y en el orden MoE frente a denso. OLMoE frente a OLMo-2 1B (parámetros activos): a 4 bits, 14{,}7\,\% frente a 16{,}7\,\% de flips ($-$2{,}9 frente a $-$4{,}2 puntos de exactitud); a 3 bits, 26{,}8\,\% frente a 33{,}6\,\% de flips ($-$13{,}6 frente a $-$14{,}4 puntos de exactitud); a 2 bits, 47{,}8\,\% frente a 36{,}3\,\% de flips ($-$32{,}0 frente a $-$17{,}5 puntos de exactitud). OLMoE frente a OLMo-2 7B (parámetros totales): a 4 bits, 14{,}7\,\% frente a 10{,}6\,\% de flips ($-$2{,}9 frente a $-$2{,}2 puntos de exactitud); a 3 bits, 26{,}8\,\% frente a 21{,}0\,\% de flips ($-$13{,}6 frente a $-$8{,}8 puntos de exactitud); a 2 bits, 47{,}8\,\% frente a 57{,}7\,\% de flips ($-$32{,}0 frente a $-$45{,}8 puntos de exactitud). Qwen3-30B-A3B frente a Qwen3-4B (parámetros activos): a 4 bits, 4{,}7\,\% frente a 8{,}6\,\% de flips ($-$0{,}4 frente a $-$2{,}0 puntos de exactitud); a 3 bits, 9{,}9\,\% frente a 28{,}7\,\% de flips ($-$5{,}0 frente a $-$22{,}2 puntos de exactitud); a 2 bits, 72{,}0\,\% frente a 71{,}3\,\% de flips ($-$67{,}0 frente a $-$64{,}8 puntos de exactitud).}
 \defcifra{pplidioma.texto}{En bits por byte, Qwen3-4B RTN 4 bits: +2{,}8\,\% en inglés frente a +2{,}9\,\% en español; Qwen3-4B RTN 3 bits: +12{,}7\,\% en inglés frente a +15{,}6\,\% en español; Qwen3-4B RTN 2 bits: +239{,}5\,\% en inglés frente a +274{,}2\,\% en español; Qwen3-30B-A3B RTN 4 bits: +1{,}3\,\% en inglés frente a +1{,}4\,\% en español; Qwen3-30B-A3B RTN 3 bits: +6{,}1\,\% en inglés frente a +6{,}9\,\% en español; Qwen3-30B-A3B RTN 2 bits: +50{,}1\,\% en inglés frente a +60{,}5\,\% en español.}
 \defcifra{resumen.gptq}{Con la misma cuadrícula, GPTQ mejora el cambio de exactitud frente a RTN en +3{,}9 puntos a 3 bits y +6{,}7 a 2 bits en promedio.}
-\defcifra{resumen.idioma}{En Qwen3, la degradación es significativamente mayor en español en 6 de 62 comparaciones pareadas.}
+\defcifra{resumen.idioma}{En Qwen3, la degradación es significativamente mayor en español en 6 de 64 comparaciones pareadas.}
 \defcifra{ruido.flipsmax}{10{,}40\,\%}
 \defcifra{ruido.texto}{La tasa de flips entre las dos corridas de la bf16 es como máximo de 10{,}40\,\% (mediana 1{,}49\,\%).}
 \defcifra{rutas.texto}{En OLMoE (RTN, C4 en), la fracción de tokens con otro conjunto de expertos es 7{,}9\,\% a 8 bits, 38{,}3\,\% a 4 bits, 62{,}2\,\% a 3 bits, 89{,}5\,\% a 2 bits, frente a 6{,}0\,\% en el ruido de fondo. En Qwen3-30B-A3B (RTN, C4 en), la fracción de tokens con otro conjunto de expertos es 11{,}1\,\% a 8 bits, 38{,}6\,\% a 4 bits, 60{,}6\,\% a 3 bits, 89{,}4\,\% a 2 bits, frente a 9{,}6\,\% en el ruido de fondo.}
 \defcifra{semillas.demax}{3{,}49}
-\defcifra{semillas.demedia}{1{,}02}
+\defcifra{semillas.demedia}{1{,}04}

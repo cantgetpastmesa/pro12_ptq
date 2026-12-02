@@ -1,6 +1,6 @@
 # Retroalimentación del profesor (Rubén) sobre la Entrega 1
 
-*Texto tal como lo compartió Felipe al inicio del proyecto (copiado del comentario general de la calificación).*
+*Comentario general de la calificación de la Entrega 1, tal como lo entregó el profesor.*
 
 ## Comentario general
 

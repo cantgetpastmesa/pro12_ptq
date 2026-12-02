@@ -6,7 +6,7 @@
 #   MoE   (OLMoE, Qwen3-30B): router cuantizado | solo expertos | solo atención
 #   denso (OLMo-2-7B):        solo MLP | solo atención
 #
-# Uso (ml-server03, mismo hardware que la grilla RTN):
+# Uso (desde la raíz del proyecto, en el mismo tipo de GPU que la grilla RTN):
 #   CUDA_VISIBLE_DEVICES=2 bash scripts/ablaciones_E.sh allenai/OLMoE-1B-7B-0125
 #   CUDA_VISIBLE_DEVICES=3 bash scripts/ablaciones_E.sh allenai/OLMo-2-1124-7B
 #   CUDA_VISIBLE_DEVICES=0,1 bash scripts/ablaciones_E.sh Qwen/Qwen3-30B-A3B-Base --device-map auto

@@ -10,3 +10,4 @@ results/
 resultados/eval/*/
 !resultados/eval/.gitkeep
 datos/procesados/*.jsonl.gz
+.DS_Store

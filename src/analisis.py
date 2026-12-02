@@ -284,6 +284,14 @@ def correr_comparaciones(carpeta_eval: str, salida: str, boot: int = 10000, extr
             raise RuntimeError(f"comparar.py falló en {modelo} {grupo}:\n{r.stdout[-2000:]}\n{r.stderr[-2000:]}")
         if verbose:
             print(r.stdout)
+        # rutas relativas en el .json de comparar.py (no dependen de la máquina): eval/<config>/<archivo>
+        base = os.path.dirname(os.path.abspath(carpeta_eval))
+        with open(pref + ".json") as fh:
+            info = json.load(fh)
+        info["ref"] = os.path.relpath(os.path.abspath(info["ref"]), base)
+        info["quant"] = [os.path.relpath(os.path.abspath(q), base) for q in info["quant"]]
+        with open(pref + ".json", "w") as fh:
+            json.dump(info, fh, indent=1)
         escritos.append(pref)
     return escritos
 

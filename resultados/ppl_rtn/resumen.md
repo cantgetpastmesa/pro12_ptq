@@ -3,7 +3,7 @@
 Generado de `resultados/<modelo>.jsonl` (salida de `run_grid.sh` / `quantize_rtn.py`).
 Cada celda: perplejidad / bits por byte (bpb). bpb es comparable entre tokenizadores; la perplejidad no.
 Protocolo: C4 `en/c4-validation.00000-of-00008.json.gz`, 3000 documentos unidos, 256 ventanas × 2048 tokens,
-bf16, NVIDIA A40 (ml-server03), torch 2.14.1+cu126, transformers 4.57.6. Router, lm_head y embeddings en bf16.
+bf16, NVIDIA A40, torch 2.14.1+cu126, transformers 4.57.6. Router, lm_head y embeddings en bf16.
 
 ## Celdas de la grilla del equipo (mismos códigos enteros que el RTN de INC; aquí las escalas van en fp32, en INC en fp16)
 

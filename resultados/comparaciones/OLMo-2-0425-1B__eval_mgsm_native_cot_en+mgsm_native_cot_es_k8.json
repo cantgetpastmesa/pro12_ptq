@@ -1,0 +1,23 @@
+{
+ "ref": "eval/OLMo-2-0425-1B_bf16/eval_mgsm_native_cot_en+mgsm_native_cot_es_k8_bs8_samples.jsonl.gz",
+ "quant": [
+  "eval/OLMo-2-0425-1B_gptq_w2g32_s0/eval_mgsm_native_cot_en+mgsm_native_cot_es_k8_bs8_samples.jsonl.gz",
+  "eval/OLMo-2-0425-1B_gptq_w3g64_s0/eval_mgsm_native_cot_en+mgsm_native_cot_es_k8_bs8_samples.jsonl.gz",
+  "eval/OLMo-2-0425-1B_gptq_w4g64_s0/eval_mgsm_native_cot_en+mgsm_native_cot_es_k8_bs8_samples.jsonl.gz",
+  "eval/OLMo-2-0425-1B_gptq_w4g64_s1/eval_mgsm_native_cot_en+mgsm_native_cot_es_k8_bs8_samples.jsonl.gz",
+  "eval/OLMo-2-0425-1B_gptq_w4g64_s2/eval_mgsm_native_cot_en+mgsm_native_cot_es_k8_bs8_samples.jsonl.gz",
+  "eval/OLMo-2-0425-1B_gptq_w8g128_s0/eval_mgsm_native_cot_en+mgsm_native_cot_es_k8_bs8_samples.jsonl.gz",
+  "eval/OLMo-2-0425-1B_rtn_w2g32/eval_mgsm_native_cot_en+mgsm_native_cot_es_k8_bs8_samples.jsonl.gz",
+  "eval/OLMo-2-0425-1B_rtn_w3g64/eval_mgsm_native_cot_en+mgsm_native_cot_es_k8_bs8_samples.jsonl.gz",
+  "eval/OLMo-2-0425-1B_rtn_w4g64/eval_mgsm_native_cot_en+mgsm_native_cot_es_k8_bs8_samples.jsonl.gz",
+  "eval/OLMo-2-0425-1B_rtn_w8g128/eval_mgsm_native_cot_en+mgsm_native_cot_es_k8_bs8_samples.jsonl.gz",
+  "eval/OLMo-2-0425-1B_bf16/eval_mgsm_native_cot_en+mgsm_native_cot_es_k8_bs4_samples.jsonl.gz"
+ ],
+ "boot": 10000,
+ "nivel": 95.0,
+ "seed": 0,
+ "tasks": [],
+ "metric": null,
+ "per_task": false,
+ "by": null
+}

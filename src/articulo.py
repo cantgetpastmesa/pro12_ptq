@@ -28,7 +28,7 @@ ORDEN_MODELOS = list(A.MODELOS)
 BENCH = [("global_mmlu", "Global-MMLU"), ("belebele", "Belebele"), ("mgsm", "MGSM")]
 # Configuraciones de la grilla principal, en el orden de las tablas: (metodo, bits)
 CONFIGS = [("rtn", 8), ("rtn", 4), ("rtn", 3), ("rtn", 2), ("gptq", 8), ("gptq", 4), ("gptq", 3), ("gptq", 2)]
-FIGURAS = ["p1_bits_vs_bpb", "p3_moe_vs_denso", "p4_granularidad", "p2_tareas", "idioma_es_menos_en",
+FIGURAS = ["computo", "p1_bits_vs_bpb", "p3_moe_vs_denso", "p4_granularidad", "p2_tareas", "idioma_es_menos_en",
            "e_rutas_por_capa"]
 QWEN = ["Qwen3-4B-Base", "Qwen3-30B-A3B-Base"]
 MOE = ["OLMoE-1B-7B-0125", "Qwen3-30B-A3B-Base"]
@@ -181,6 +181,7 @@ def tabla_idioma(idi, carpeta, modelos=QWEN):
            " & & " + " & ".join("$G_\\Delta$ & $G_F$" for _ in benches)]
 
     def marca(v, lo, hi):
+        """Valor en pp con una daga si su IC 95 % excluye el cero."""
         if pd.isna(v):
             return "--"
         return pp(v) + ("$^\\dagger$" if (pd.notna(lo) and lo > 0) or (pd.notna(hi) and hi < 0) else "")
@@ -301,12 +302,14 @@ def tabla_calibracion(idi, carpeta, ppl_eval=None):
            " & & " + " & ".join("$G_\\Delta$ & $G_F$" for _ in benches) + (" & en & es" if con_ppl else "")]
 
     def ms_pct(x):
+        """Media ± desviación estándar de una serie de fracciones, en porcentaje."""
         x = x.dropna()
         if x.empty:
             return "--"
         return pct(x.mean(), 2, True) + ("" if len(x) < 2 else f" $\\pm$ {pp(x.std(), 2, False)}")
 
     def ms(x):
+        """Media ± desviación estándar de una serie de fracciones, en puntos porcentuales."""
         x = x.dropna()
         if x.empty:
             return "--"
@@ -452,7 +455,7 @@ def cifras(comp, idi, ppl_eval, rutas, tablas, carpeta_eval, difs_ppl, calib, ru
     if h:
         partes = []
         for maq, v in h.items():
-            gpu = "L40" if "adm" in maq else "A40"
+            gpu = maq          # cola_eval_<GPU>.tsv: L40, A40, ...
             partes.append(f"{num(v['gpu_horas'], 1)} GPU-horas ({gpu})")
         c["costo.evaluacion"] = " y ".join(partes)
 
@@ -660,6 +663,118 @@ def cifras(comp, idi, ppl_eval, rutas, tablas, carpeta_eval, difs_ppl, calib, ru
     return c
 
 
+# --------------------------------------------------------------------------- cómputo
+ETAPAS = [("rtn", "Grilla RTN y ablaciones (A40)", "#257de0"),
+          ("gptq", "Cuantización GPTQ (A40)", "#f47230"),
+          ("eval_l40", "Evaluación (L40)", "#00b894"),
+          ("eval_a40", "Evaluación (A40)", "#f2a600"),
+          ("descartado", "Corridas interrumpidas", "#9c9c9c")]
+
+
+def computo(raiz):
+    """GPU-horas medidas por modelo y etapa, de los registros en ``resultados/``.
+
+    Fuentes: ``ppl_rtn/*.jsonl`` (``time_s`` de cada configuración de la grilla RTN y de las
+    ablaciones), ``cuantizacion/cola_gptq.tsv`` (las 30 GPTQ) y ``eval/cola_eval_<GPU>.tsv``
+    (pase de evaluación). Las corridas con ``device_map="auto"`` y las del 30B en evaluación
+    usan 2 GPUs y cuentan doble. Las cuantizaciones del ítem D no quedaron registradas.
+
+    Args:
+        raiz: Carpeta ``resultados/``.
+
+    Returns:
+        DataFrame con índice modelo y una columna por etapa (``ETAPAS``), en GPU-horas.
+    """
+    import json as _json
+    filas = []
+    for f in glob.glob(os.path.join(str(raiz), "ppl_rtn", "*.jsonl")):
+        modelo = os.path.basename(f)[:-len(".jsonl")]
+        for linea in open(f):
+            r = _json.loads(linea)
+            t = r.get("time_s") or 0
+            t = sum(t.values()) if isinstance(t, dict) else t
+            gpus = 2 if r.get("device_map") == "auto" else 1
+            filas.append((modelo, "rtn", gpus * t / 3600))
+    f = os.path.join(str(raiz), "cuantizacion", "cola_gptq.tsv")
+    if os.path.exists(f):
+        g = pd.read_csv(f, sep="\t")
+        g["minutos"] = pd.to_numeric(g.minutos, errors="coerce")
+        for _, r in g.iterrows():
+            filas.append((r.tag.split("_gptq")[0], "gptq" if r.estado == "ok" else "descartado", r.minutos / 60))
+    for f in glob.glob(os.path.join(str(raiz), "eval", "cola_eval_*.tsv")):
+        gpu = os.path.basename(f)[len("cola_eval_"):-4]
+        t = pd.read_csv(f, sep="\t")
+        t["minutos"] = pd.to_numeric(t.minutos, errors="coerce")
+        for _, r in t.iterrows():
+            modelo = A.parse_carpeta(r.carpeta.split(" ")[0]).get("modelo")
+            if not modelo:
+                continue
+            gpus = 2 if modelo.startswith("Qwen3-30B") else 1
+            etapa = ("eval_l40" if gpu == "L40" else "eval_a40") if r.estado == "ok" else "descartado"
+            filas.append((modelo, etapa, gpus * r.minutos / 60))
+    d = pd.DataFrame(filas, columns=["modelo", "etapa", "gpu_h"])
+    t = d.pivot_table(index="modelo", columns="etapa", values="gpu_h", aggfunc="sum", fill_value=0.0)
+    t = t.reindex(index=[m for m in ORDEN_MODELOS if m in t.index], columns=[e for e, _, _ in ETAPAS], fill_value=0.0)
+    return t
+
+
+def figura_computo(t, carpetas):
+    """Barras apiladas horizontales: GPU-horas por modelo y etapa (PDF y PNG).
+
+    Args:
+        t: Salida de :func:`computo`.
+        carpetas: Carpetas donde escribir ``computo.pdf`` y ``computo.png``.
+    """
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    tinta, tinta2 = "#1a1a1a", "#6b6b6b"
+    fig, ax = plt.subplots(figsize=(7.0, 2.9))
+    y = np.arange(len(t))[::-1]
+    izq = np.zeros(len(t))
+    for e, nombre, color in ETAPAS:
+        v = t[e].values
+        if v.sum() <= 0:
+            continue
+        ax.barh(y, v, left=izq, height=0.62, color=color, edgecolor="white", linewidth=1.5, label=nombre)
+        izq += v
+    for yi, total in zip(y, izq):
+        ax.text(total + izq.max() * 0.01, yi, f"{total:.0f}".replace(".", ","), va="center", ha="left",
+                fontsize=8, color=tinta)
+    ax.set_yticks(y)
+    ax.set_yticklabels([CORTO[m] for m in t.index], fontsize=8, color=tinta)
+    ax.set_xlabel("GPU-horas", fontsize=8, color=tinta2)
+    ax.tick_params(axis="x", labelsize=8, colors=tinta2)
+    ax.tick_params(axis="y", length=0)
+    ax.set_xlim(0, izq.max() * 1.08)
+    for lado in ("top", "right", "left"):
+        ax.spines[lado].set_visible(False)
+    ax.spines["bottom"].set_color("#c8c8c8")
+    ax.grid(axis="x", color="#e6e6e6", linewidth=0.6)
+    ax.set_axisbelow(True)
+    ax.legend(loc="lower center", bbox_to_anchor=(0.5, 1.0), ncol=3, fontsize=7, frameon=False,
+              handlelength=1.2, columnspacing=1.2)
+    fig.tight_layout()
+    for c in carpetas:
+        os.makedirs(str(c), exist_ok=True)
+        fig.savefig(os.path.join(str(c), "computo.pdf"), bbox_inches="tight")
+        fig.savefig(os.path.join(str(c), "computo.png"), dpi=200, bbox_inches="tight")
+    plt.close(fig)
+
+
+def tabla_computo(t, carpeta):
+    """La misma información que la figura, en tabla (GPU-horas por modelo y etapa)."""
+    cols = [(e, n) for e, n, _ in ETAPAS if t[e].sum() > 0]
+    cortos = {"rtn": "RTN y abl.", "gptq": "GPTQ", "eval_l40": "Eval. L40", "eval_a40": "Eval. A40",
+              "descartado": "Interr."}
+    cab = ["Modelo & " + " & ".join(cortos[e] for e, _ in cols) + " & Total"]
+    filas = [[CORTO[m]] + [num(t.loc[m, e], 1) if t.loc[m, e] > 0 else "--" for e, _ in cols]
+             + [num(t.loc[m].sum(), 1)] for m in t.index]
+    filas.append("\\midrule")
+    filas.append(["Total"] + [num(t[e].sum(), 1) for e, _ in cols] + [num(t.values.sum(), 1)])
+    escribir_tabla(carpeta, "tabla_computo", cab, filas, "@{}l" + "r" * (len(cols) + 1) + "@{}")
+
+
 # --------------------------------------------------------------------------- principal
 def generar(salida, comp, idi, ppl_eval, rutas, tablas, figuras, carpeta_eval):
     """Escribe ``generado/`` (cifras y tablas) y ``figuras/`` (PDF) para el artículo.
@@ -703,6 +818,16 @@ def generar(salida, comp, idi, ppl_eval, rutas, tablas, figuras, carpeta_eval):
     tabla_ablaciones(str(tablas), gen)
 
     c = cifras(comp, idi, ppl_eval, rutas, str(tablas), carpeta_eval, difs_ppl, calib, ruido)
+    raiz = os.path.dirname(os.path.abspath(str(carpeta_eval)))
+    t = computo(raiz)
+    if not t.empty:
+        figura_computo(t, [fig, str(figuras)])
+        tabla_computo(t, gen)
+        tot = t.values.sum()
+        c["costo.total"] = num(tot, 0)
+        c["costo.30b.pct"] = pct(t.loc["Qwen3-30B-A3B-Base"].sum() / tot, 0) if "Qwen3-30B-A3B-Base" in t.index else "--"
+        c["costo.eval.pct"] = pct((t["eval_l40"].sum() + t["eval_a40"].sum()) / tot, 0)
+        c["costo.descartado"] = num(t["descartado"].sum(), 1)
     with open(os.path.join(gen, "cifras.tex"), "w") as fh:
         fh.write("% generado por src/articulo.py; no editar a mano\n")
         for k in sorted(c):

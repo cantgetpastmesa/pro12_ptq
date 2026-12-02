@@ -9,12 +9,12 @@ Cada configuración se evalúa en UN proceso de evaluar.py, que carga el modelo 
 corre: todos los grupos de tareas de lm-eval, la perplejidad en C4 (ítem C del plan) y las
 rutas de los expertos (ítem E, solo MoE).
 
-Uso (dentro de tmux; las GPUs se eligen con CUDA_VISIBLE_DEVICES, como siempre):
-  # L40: los 4 modelos pequeños, con subidas desde el Mac (subir.sh)
-  python cola_eval.py --modelos Qwen/Qwen3-4B-Base,allenai/OLMoE-1B-7B-0125,allenai/OLMo-2-0425-1B,allenai/OLMo-2-1124-7B \\
-      --batch-size 4 --borrar --borrar-base
-  # ml-server03: el 30B en 2 A40 (lote 2, ruido con lote 1, ~28 GiB del modelo en la GPU 0)
-  CUDA_VISIBLE_DEVICES=0,1 python cola_eval.py --modelos Qwen/Qwen3-30B-A3B-Base --borrar \\
+Uso (las GPUs se eligen con CUDA_VISIBLE_DEVICES):
+  # modelos pequeños en una GPU de 48 GB (--borrar / --borrar-base liberan disco sobre la marcha)
+  python cola_eval.py --modelos Qwen/Qwen3-4B-Base,allenai/OLMoE-1B-7B-0125,allenai/OLMo-2-0425-1B \\
+      --batch-size 2 --borrar --borrar-base
+  # el 30B en 2 GPUs de 48 GB (lote 2, ruido con lote 1, ~28 GiB del modelo en la GPU 0)
+  CUDA_VISIBLE_DEVICES=0,1 python cola_eval.py --modelos Qwen/Qwen3-30B-A3B-Base \\
       --batch-size 2 --batch-ruido 1 --max-memory 0:28GiB,1:42GiB
   # Ítem D (calibración en español): solo las 3 semillas w4 calibradas en C4-es, sin MGSM
   python cola_eval.py --modelos Qwen/Qwen3-4B-Base --calib c4-es --gptq 4:0,4:1,4:2 --sin-rtn --sin-ruido \\
@@ -23,7 +23,7 @@ Uso (dentro de tmux; las GPUs se eligen con CUDA_VISIBLE_DEVICES, como siempre):
 
 Evaluaciones: grupos "tareas|k-shot|límite por subtarea[|lote]" (--evals, repetible; reemplaza a estos).
   El cuarto campo fija el lote de ese grupo (el ruido usa la mitad); sin él, --batch-size.
-  Ejemplo de la L40: opción múltiple con lote 2 (memoria) y MGSM con lote 8 (velocidad):
+  Ejemplo (el del artículo): opción múltiple con lote 2 (memoria) y MGSM con lote 8 (velocidad):
     --batch-size 2 --evals "global_mmlu_full_en,global_mmlu_full_es|5|50" --evals "belebele_eng_Latn,belebele_spa_Latn|5|"
     --evals "mgsm_native_cot_en,mgsm_native_cot_es|8||8"
   Por defecto:
@@ -42,7 +42,7 @@ Todas las configuraciones de un modelo deben evaluarse en el MISMO tipo de GPU (
 bf16 cambia entre A40 y L40 y eso aparecería como flips).
 
 Orden: por modelo, bf16 -> RTN -> GPTQ (--gptq; por defecto w4 s0, w3, w2, w4 s1, w4 s2, w8) ->
-ruido. Si la GPTQ que sigue aún no se ha subido, sigue con lo que sí pueda (p. ej. el siguiente
+ruido. Si la GPTQ que sigue aún no está en disco, sigue con lo que sí pueda (p. ej. el siguiente
 modelo) y la espera. Una GPTQ está lista cuando su carpeta tiene meta.json y quant.safetensors
 (rsync escribe en un archivo temporal y lo renombra al terminar; no usar scp para subirlas).
 Ruido: bf16 con --batch-ruido (por defecto la mitad de --batch-size): los flips entre esa
@@ -50,7 +50,7 @@ corrida y la principal son el ruido de fondo numérico (pásenla a comparar.py c
 Reanudable: cada pieza ya hecha (su archivo existe) se salta. Si falla la evaluación bf16 de un
 modelo, se omiten las demás de ese modelo (casi siempre es el mismo error).
 --borrar       borra quant.safetensors de cada GPTQ cuando TODAS sus piezas están hechas (quedan
-               meta.json y los resultados; para evaluar otras tareas habría que volver a subirla)
+               meta.json y los resultados; para evaluar otras tareas habría que volver a copiarla)
 --borrar-base  borra el modelo base de la caché de HF cuando termina todo lo de ese modelo
 Disco: como mucho --max-activos modelos a la vez (por defecto 2: el que se evalúa y el siguiente),
 y no se empieza un modelo cuya base no está descargada si no queda espacio para ella + --margen-disco.

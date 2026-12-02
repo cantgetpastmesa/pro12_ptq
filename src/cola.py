@@ -17,9 +17,9 @@ los demás del mismo modelo (casi siempre es el mismo error) y la cola sigue con
 "Canario": un modelo no corre en dos GPUs a la vez hasta que una de sus corridas termina bien,
 para que un error no tumbe varias GPUs al mismo tiempo.
 
-Uso (dentro de tmux, desde la carpeta de inc_rtn_gptq.py):
+Uso (desde la carpeta de inc_rtn_gptq.py):
   python cola.py --gpus 0,1,2,3 --dry-run     # plan, uso de disco y hora estimada de fin
-  python cola.py --gpus 0,1,2,3               # lanzar (Ctrl-b d para salir de tmux)
+  python cola.py --gpus 0,1,2,3               # lanzar
   python cola.py --gpus 0,1,2,3 --calib c4-en # calibrar con C4 en vez de Pile
 Ctrl-C una vez: no lanza más trabajos y espera los que corren. Dos veces: los detiene.
 Registro: logs/cola.tsv (un renglón por trabajo) y logs/<tag>.log (salida de cada trabajo).
