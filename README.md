@@ -5,9 +5,10 @@
 
 | Entregable | Enlace |
 |---|---|
+| Artículo (PDF) | [`docs/articulo.pdf`](docs/articulo.pdf) |
+| Presentación (PDF) | [`docs/presentacion.pdf`](docs/presentacion.pdf) |
 | Video de la presentación (YouTube) | **PENDIENTE** |
-| Artículo (PDF y fuente LaTeX) | **PENDIENTE** (proyecto de Overleaf del equipo) |
-| Datos procesados (`datos_procesados.zip`) | **PENDIENTE** (Google Drive / OneDrive, acceso público) |
+| Datos procesados (`datos_procesados.zip`) | **PENDIENTE** (Google Drive / OneDrive, acceso público). También se regeneran con `notebooks/01_datos.ipynb` |
 | Pesos de los modelos cuantizados (36 checkpoints GPTQ: 30 de la grilla + 6 del ítem D, ~165 GB) | Hugging Face, un repositorio por modelo: [OLMo-2 1B](https://huggingface.co/cantgetpastmesa/pro12-ptq-OLMo-2-0425-1B-gptq) · [OLMo-2 7B](https://huggingface.co/cantgetpastmesa/pro12-ptq-OLMo-2-1124-7B-gptq) · [OLMoE](https://huggingface.co/cantgetpastmesa/pro12-ptq-OLMoE-1B-7B-0125-gptq) · [Qwen3-4B](https://huggingface.co/cantgetpastmesa/pro12-ptq-Qwen3-4B-Base-gptq) · [Qwen3-30B-A3B](https://huggingface.co/cantgetpastmesa/pro12-ptq-Qwen3-30B-A3B-Base-gptq) |
 
 El proyecto aplica cuantización post-entrenamiento solo de pesos (W*b*A16, *b* ∈ {8, 4, 3, 2})
@@ -55,7 +56,7 @@ Belebele, MGSM), usando métricas por ítem (*flips*, KL, McNemar, IC bootstrap)
 │   ├── eval/                  pase de evaluación: una carpeta por configuración (ver abajo)
 │   ├── comparaciones/         salidas de comparar.py (las genera el notebook 04)
 │   ├── figuras/  tablas/      figuras (PNG + PDF) y tablas (CSV + LaTeX) del artículo
-├── docs/                      propuesta (Entrega 1), retroalimentación del profesor y grilla experimental
+├── docs/                      artículo y presentación (PDF), propuesta (Entrega 1), retroalimentación y grilla
 └── referencia/                código original de Martín y versiones anteriores (solo consulta)
 ```
 
